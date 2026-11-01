@@ -9,6 +9,14 @@ import time
 from pathlib import Path
 import yt_dlp
 
+# Reconfigure stdout/stderr to UTF-8 on Windows to prevent 'charmap' encoding crashes
+for _stream in (sys.stdout, sys.stderr):
+    if _stream and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 from backend.config import get_settings, get_ydl_cookie_opts, get_bundle_dir
 from backend.history import add_history_entry, update_history_entry
 from backend.parser import (
@@ -271,7 +279,7 @@ def broadcast_progress(task_id, data):
         except Exception:
             pass
 
-def clean_filename(title: str) -> str:
+def clean_filename(title: str, max_len: int = 120) -> str:
     if not title:
         return "video"
     t = title.strip()
@@ -283,9 +291,30 @@ def clean_filename(title: str) -> str:
     t = re.sub(r'\s*\|\s*(?:Anikoto|Otakudesu|Samehadaku|Kuramanime|Oploverz|AnimeIndo).*$', '', t, flags=re.I)
     # Replace colon with dash for clean Windows filenames
     t = re.sub(r'\s*:\s*', ' - ', t)
+    # Collapse multiple whitespaces/newlines into a single space
+    t = re.sub(r'\s+', ' ', t)
     # Strip Windows reserved characters: \ / : * ? " < > |
     cleaned = re.sub(r'[\\/*?:"<>|]', "", t).strip()
-    cleaned = re.sub(r'[\s\.\-]+$', '', cleaned)
+    # Remove unprintable / control characters and combining marks
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable() and ord(ch) >= 32)
+    # Disallow reserved Windows device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+    win_reserved = {
+        'CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+        'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'
+    }
+    base_check = cleaned.split('.')[0].upper()
+    if base_check in win_reserved:
+        cleaned = f"_{cleaned}"
+    # Truncate length safely (max 120 chars) to prevent MAX_PATH (>260) overflow on Windows
+    if len(cleaned) > max_len:
+        cut = cleaned[:max_len]
+        last_space = cut.rfind(' ')
+        if last_space > int(max_len * 0.7):
+            cleaned = cut[:last_space]
+        else:
+            cleaned = cut
+    # Clean trailing spaces, dots, dashes
+    cleaned = re.sub(r'[\s\.\-]+$', '', cleaned).strip()
     return cleaned if cleaned else "video"
 
 def get_unique_filepath(directory: str, title: str, ext: str) -> str:
@@ -784,8 +813,12 @@ class DownloadManager:
                     raise
                 except Exception as tt_err:
                     import traceback
-                    traceback.print_exc()
-                    print(f"[!] TikWM direct download failed ({tt_err}), falling back to yt-dlp...")
+                    try:
+                        traceback.print_exc()
+                        safe_msg = str(tt_err).encode('ascii', errors='backslashreplace').decode('ascii')
+                        print(f"[!] TikWM direct download failed ({safe_msg}), falling back to yt-dlp...")
+                    except Exception:
+                        pass
 
             # Immediate status broadcast
             task["status"] = "starting"

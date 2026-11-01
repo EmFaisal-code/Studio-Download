@@ -283,7 +283,7 @@ def fetch_tiktok_tikwm(url: str) -> dict | None:
             pass
     return None
 
-def clean_stream_title(raw: str) -> str:
+def clean_stream_title(raw: str, max_len: int = 120) -> str:
     if not raw:
         return ""
     t = raw.strip()
@@ -295,9 +295,29 @@ def clean_stream_title(raw: str) -> str:
     t = re.sub(r'\s*\|\s*(?:Anikoto|Otakudesu|Samehadaku|Kuramanime|Oploverz|AnimeIndo).*$', '', t, flags=re.I)
     # Replace colon with dash for clean filenames
     t = re.sub(r'\s*:\s*', ' - ', t)
+    # Collapse multiple whitespaces/newlines into a single space
+    t = re.sub(r'\s+', ' ', t)
     # Strip Windows reserved characters: \ / : * ? " < > |
     cleaned = re.sub(r'[\\/*?:"<>|]', '', t).strip()
-    cleaned = re.sub(r'[\s\.\-]+$', '', cleaned)
+    # Remove unprintable / control characters
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable() and ord(ch) >= 32)
+    # Disallow reserved Windows device names
+    win_reserved = {
+        'CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+        'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'
+    }
+    base_check = cleaned.split('.')[0].upper()
+    if base_check in win_reserved:
+        cleaned = f"_{cleaned}"
+    # Truncate length safely (max 120 chars) to prevent MAX_PATH (>260) overflow
+    if len(cleaned) > max_len:
+        cut = cleaned[:max_len]
+        last_space = cut.rfind(' ')
+        if last_space > int(max_len * 0.7):
+            cleaned = cut[:last_space]
+        else:
+            cleaned = cut
+    cleaned = re.sub(r'[\s\.\-]+$', '', cleaned).strip()
     return cleaned if cleaned else raw.strip()
 
 def is_stream_url(url: str) -> bool:

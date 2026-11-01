@@ -55,6 +55,8 @@ Fondasi arsitektur aplikasi: PySide6 Desktop GUI, Dark Zinc Developer Theme, int
 - [[2026-09-20|Log Sesi 2026-09-20: Pembentukan Memori Mandiri Obsidian]]
 - [[2026-10-03|Log Sesi 2026-10-03: Normalisasi URL YouTube & Perbaikan Izin Instalasi Windows]]
 - [[2026-10-11|Log Sesi 2026-10-11: Batch Playlist Downloader, Prompt Video-in-Playlist, & Handover Baru]]
+- [[2026-10-16|Log Sesi 2026-10-16: Conversion Guard & Low-Disk Space Auto-Resume]]
+- [[2026-11-01|Log Sesi 2026-11-01: Sanitasi Nama File Panjang & Penanganan Encoding Charmap Windows]]
 
 ---
 

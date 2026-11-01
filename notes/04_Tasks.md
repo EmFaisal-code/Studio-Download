@@ -79,6 +79,11 @@ aliases:
   - **Opsi Pengecekan Manual**: Menghadirkan tombol aksi `[CEK DISK]` / `[CHECK DISK]` dan `[GANTI FOLDER]` / `[STORAGE]` pada kartu tugas sehingga pengguna dapat langsung memicu verifikasi ulang tanpa menunggu siklus timer otomatis.
   - **Pencatatan Audit Log Lengkap**: Seluruh kejadian (pre-check pause, in-flight suspension, auto-resume, manual recheck attempt, dan cancellation) dicatat secara kronologis dalam berkas audit `conversion_audit.log` lengkap dengan timestamp, Task ID, drive, dan metrik kapasitas.
   - **Pengujian Multi-Skenario Menyeluruh**: Divalidasi melalui rangkaian pengujian otomatis `test_conversion_guard.py` dengan 100% kelulusan mencakup skenario ruang kurang di awal, proses tersuspensi di tengah jalan, pelepasan ruang kembali, penolakan saat ruang masih kurang, dan pembatalan bersih.
+- [x] **Sanitasi Nama File Panjang & Penanganan Encoding Charmap Windows**:
+  - Mengatasi kegagalan unduhan akibat judul media sangat panjang (>300 karakter) yang melampaui batas `MAX_PATH` Windows (260 karakter) serta memicu `WinError 123`.
+  - Menerapkan pembatasan panjang nama file aman maksimal 120 karakter di `clean_filename()` dan `clean_stream_title()` dengan pemotongan pada batas spasi/kata.
+  - Memfilter karakter non-printable serta melindungi nama reserved Windows (`CON`, `PRN`, `AUX`, `NUL`, dll.).
+  - Mengonfigurasi `sys.stdout` dan `sys.stderr` ke UTF-8 dengan `errors='replace'` di `main.py` dan `main_qt.py` serta pengamanan exception logging agar konsol Windows ber-encoding `cp1252` tidak mengalami crash `UnicodeEncodeError`.
 
 ## 📌 Rencana & Tugas Mendatang (Backlog)
 - [ ] **Subtitle / CC Downloader**: Pilihan mengunduh subtitle otomatis (`.srt` / `.vtt`) terpisah atau di-embed ke dalam file MKV.

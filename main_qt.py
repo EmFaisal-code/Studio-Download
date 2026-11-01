@@ -5,8 +5,19 @@ from pathlib import Path
 # Ensure stdout and stderr are not None in Windows GUI (--noconsole) mode
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w")
+elif hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
+elif hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 # Enable High-DPI scaling and crisp fonts
 os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "1"
