@@ -57,6 +57,8 @@ Fondasi arsitektur aplikasi: PySide6 Desktop GUI, Dark Zinc Developer Theme, int
 - [[2026-10-11|Log Sesi 2026-10-11: Batch Playlist Downloader, Prompt Video-in-Playlist, & Handover Baru]]
 - [[2026-10-16|Log Sesi 2026-10-16: Conversion Guard & Low-Disk Space Auto-Resume]]
 - [[2026-11-01|Log Sesi 2026-11-01: Sanitasi Nama File Panjang & Penanganan Encoding Charmap Windows]]
+- [[2026-11-02|Log Sesi 2026-11-02: Dukungan Playlist TikTok & Batch Multi-Link Ingestion Engine]]
+- [[2026-11-05|Log Sesi 2026-11-05: Pembebasan Batas 150 Video Playlist & Standardisasi Kualitas Sumber Asli (Source)]]
 
 ---
 

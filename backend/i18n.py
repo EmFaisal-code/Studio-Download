@@ -278,6 +278,18 @@ I18N_DATA = {
         "pl_prompt_btn_single_desc": "Analisis format 4K/1080p/Audio dan transkode untuk video ini saja",
         "pl_prompt_btn_playlist": "UNDUH SELURUH PLAYLIST",
         "pl_prompt_btn_playlist_desc": "Buka daftar video playlist untuk memilih dan mengunduh massal",
+
+        # Batch Links Modal
+        "batch_links_btn": "[BATCH LIST]",
+        "batch_links_btn_title": "Buka jendela impor batch tautan (TikTok / YouTube)",
+        "batch_links_title": "Impor Kumpulan Tautan (Batch Multi-Link)",
+        "batch_links_desc": "Tempelkan kumpulan URL TikTok atau YouTube (satu per baris) atau impor file .txt untuk mengunduh banyak video secara massal.",
+        "batch_links_import_btn": "[IMPOR FILE .TXT]",
+        "batch_links_paste_btn": "[PASTE DARI CLIPBOARD]",
+        "batch_links_clear_btn": "[BERSIHKAN]",
+        "batch_links_process_btn": "[PROSES {count} TAUTAN]",
+        "batch_links_no_valid": "Tidak ada URL TikTok atau YouTube valid yang terdeteksi.",
+        "batch_parsing_progress": "Membaca metadata {current}/{total} media...",
         "pl_prompt_btn_cancel": "BATAL",
 
         # Visual Trimmer Dialog
@@ -598,6 +610,18 @@ I18N_DATA = {
         "pl_prompt_btn_single_desc": "Analyze 4K/1080p/Audio formats and transcode for this video only",
         "pl_prompt_btn_playlist": "DOWNLOAD ENTIRE PLAYLIST",
         "pl_prompt_btn_playlist_desc": "Open playlist dialog to select and batch download videos",
+
+        # Batch Links Modal
+        "batch_links_btn": "[BATCH LIST]",
+        "batch_links_btn_title": "Open batch multi-link importer window (TikTok / YouTube)",
+        "batch_links_title": "Batch Multi-Link Importer",
+        "batch_links_desc": "Paste multiple TikTok or YouTube URLs (one per line) or import a .txt file to batch download videos.",
+        "batch_links_import_btn": "[IMPORT .TXT FILE]",
+        "batch_links_paste_btn": "[PASTE FROM CLIPBOARD]",
+        "batch_links_clear_btn": "[CLEAR]",
+        "batch_links_process_btn": "[PROCESS {count} LINKS]",
+        "batch_links_no_valid": "No valid TikTok or YouTube URLs detected.",
+        "batch_parsing_progress": "Parsing metadata {current}/{total} items...",
         "pl_prompt_btn_cancel": "CANCEL",
 
         # Visual Trimmer Dialog

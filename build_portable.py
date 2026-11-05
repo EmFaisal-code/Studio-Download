@@ -49,6 +49,7 @@ def build():
         "ui.dialogs.profile_dialog",
         "ui.dialogs.who_are_you_dialog",
         "ui.dialogs.playlist_dialog",
+        "ui.dialogs.batch_links_dialog",
         "ui.dialogs.trimmer_dialog",
         "ui.dialogs.extension_dialog",
         "ui.dialogs.user_dialog",

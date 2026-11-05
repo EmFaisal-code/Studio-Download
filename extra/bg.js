@@ -173,7 +173,11 @@ const syncStudioYouTubeCookies = async (tabId, isSilent = false) => {
       { domain: ".youtube.com" },
       { domain: "youtube.com" },
       { domain: ".google.com" },
-      { domain: "google.com" }
+      { domain: "google.com" },
+      { url: "https://www.tiktok.com" },
+      { url: "https://tiktok.com" },
+      { domain: ".tiktok.com" },
+      { domain: "tiktok.com" }
     ];
 
     const fetchTasks = [];
@@ -249,7 +253,7 @@ const syncStudioYouTubeCookies = async (tabId, isSilent = false) => {
       } catch(bErr) {}
 
       if (!isSilent && tabId) {
-        showNotificationToast(tabId, "Cookies YouTube Berhasil Dipasang", `${allCookies.length} cookies berhasil disinkronkan otomatis ke Studio Download.`, "COOKIE_SYNC", false);
+        showNotificationToast(tabId, "Cookies Media Berhasil Dipasang", `${allCookies.length} cookies (YouTube/TikTok) berhasil disinkronkan otomatis ke Studio Download.`, "COOKIE_SYNC", false);
       }
       return true;
     } else {
@@ -270,7 +274,7 @@ try {
   R.contextMenus?.removeAll(() => {
     R.contextMenus?.create({
       id: "sync_yt_cookies",
-      title: "Sinkronkan Cookies YouTube ke Studio Download",
+      title: "Sinkronkan Cookies YouTube & TikTok ke Studio Download",
       contexts: ["action", "page"]
     }, () => { if (R.runtime.lastError) {} });
   });
@@ -303,7 +307,8 @@ const _e = async (tab) => {
   console.log("[Studio Download] Action clicked on tab:", activeTab.id, targetUrl);
 
   const isYouTube = targetUrl && (targetUrl.includes("youtube.com") || targetUrl.includes("youtu.be"));
-  if (isYouTube) {
+  const isTikTok = targetUrl && (targetUrl.includes("tiktok.com") || targetUrl.includes("douyin.com"));
+  if (isYouTube || isTikTok) {
     await syncStudioYouTubeCookies(activeTab.id, false);
     return;
   }

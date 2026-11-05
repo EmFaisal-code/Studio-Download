@@ -84,6 +84,13 @@ aliases:
   - Menerapkan pembatasan panjang nama file aman maksimal 120 karakter di `clean_filename()` dan `clean_stream_title()` dengan pemotongan pada batas spasi/kata.
   - Memfilter karakter non-printable serta melindungi nama reserved Windows (`CON`, `PRN`, `AUX`, `NUL`, dll.).
   - Mengonfigurasi `sys.stdout` dan `sys.stderr` ke UTF-8 dengan `errors='replace'` di `main.py` dan `main_qt.py` serta pengamanan exception logging agar konsol Windows ber-encoding `cp1252` tidak mengalami crash `UnicodeEncodeError`.
+- [x] **Dukungan Playlist TikTok, Batch Multi-Link & Pembebasan Batas 150 Video**:
+  - Mengimplementasikan deteksi otomatis link Playlist, Collection, dan Video-in-Playlist TikTok (`/playlist/`, `/collection/`, `?playlist=`, `?mix_id=`) yang memicu dialog prompt cerdas (`PlaylistPromptDialog`) seperti pada YouTube.
+  - Menyediakan modal dialog khusus `BatchLinksDialog` (`[BATCH LIST]`) untuk memproses kumpulan tautan TikTok/YouTube secara massal via input teks multi-baris atau impor file `.txt`.
+  - Mendukung ekstraksi metadata paralel berkecepatan tinggi (`parse_batch_urls`) terintegrasi langsung ke `PlaylistDialog`.
+  - **Penghapusan Batas 150 Video**: Mengubah default parameter parser menjadi unlimited (`max_items=None`) serta menerapkan cursor pagination penuh pada crawler internal TikTok sehingga playlist besar (1000+ video) dapat dimuat seutuhnya.
+  - **Prioritas Kualitas Asli (Source Quality)**: Menyediakan preset default teratas `"Kualitas Asli (Source) | Resolusi Maksimal (MP4)"` pada `PlaylistDialog`, meneruskan `format_id: "tiktok_original"` (TikTok) dan `format_id: "best"` (YouTube) ke `options` unduhan tanpa downscaling.
+  - Memperluas ekstensi browser pendamping (`extra/bg.js`) untuk menyinkronkan cookies sesi login TikTok langsung ke software desktop dengan 1-klik.
 
 ## 📌 Rencana & Tugas Mendatang (Backlog)
 - [ ] **Subtitle / CC Downloader**: Pilihan mengunduh subtitle otomatis (`.srt` / `.vtt`) terpisah atau di-embed ke dalam file MKV.

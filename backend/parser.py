@@ -381,7 +381,12 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                 "filesize_formatted": format_bytes(best_orig_sz) if best_orig_sz else "File Size Asli",
                 "format_id": "tiktok_original",
                 "container": "mp4",
-                "direct_url": task_res.get("play_url") if task_res else None
+                "direct_url": task_res.get("play_url") if task_res else None,
+                "codecs": {
+                    "compatible": {"codec": "H.264 (Source)", "format_id": "tiktok_original", "filesize": best_orig_sz, "filesize_formatted": format_bytes(best_orig_sz) if best_orig_sz else "File Size Asli", "fps": 30},
+                    "original": {"codec": "Original Source", "format_id": "tiktok_original", "filesize": best_orig_sz, "filesize_formatted": format_bytes(best_orig_sz) if best_orig_sz else "File Size Asli", "fps": 30},
+                    "prores": {"codec": "ProRes 422", "format_id": "tiktok_original", "filesize": best_orig_sz, "filesize_formatted": format_bytes(best_orig_sz) if best_orig_sz else "File Size Asli", "fps": 30, "is_transcode": True}
+                }
             })
 
             # 2. HD Transcode (jika ada hdplay)
@@ -397,7 +402,12 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                     "filesize_formatted": format_bytes(hd_sz) if hd_sz else "Full HD",
                     "format_id": "tiktok_hd",
                     "container": "mp4",
-                    "direct_url": tt_data.get("hdplay")
+                    "direct_url": tt_data.get("hdplay"),
+                    "codecs": {
+                        "compatible": {"codec": "H.264 (HD)", "format_id": "tiktok_hd", "filesize": hd_sz, "filesize_formatted": format_bytes(hd_sz) if hd_sz else "Full HD", "fps": 30},
+                        "original": {"codec": "TikWM HD", "format_id": "tiktok_hd", "filesize": hd_sz, "filesize_formatted": format_bytes(hd_sz) if hd_sz else "Full HD", "fps": 30},
+                        "prores": {"codec": "ProRes 422", "format_id": "tiktok_hd", "filesize": hd_sz, "filesize_formatted": format_bytes(hd_sz) if hd_sz else "Full HD", "fps": 30, "is_transcode": True}
+                    }
                 })
 
             # 3. Standar No Watermark
@@ -412,7 +422,12 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                 "filesize_formatted": format_bytes(std_sz) if std_sz else "Standar (No WM)",
                 "format_id": "tiktok_standard",
                 "container": "mp4",
-                "direct_url": tt_data.get("play")
+                "direct_url": tt_data.get("play"),
+                "codecs": {
+                    "compatible": {"codec": "H.264", "format_id": "tiktok_standard", "filesize": std_sz, "filesize_formatted": format_bytes(std_sz) if std_sz else "Standar (No WM)", "fps": 30},
+                    "original": {"codec": "Standard Stream", "format_id": "tiktok_standard", "filesize": std_sz, "filesize_formatted": format_bytes(std_sz) if std_sz else "Standar (No WM)", "fps": 30},
+                    "prores": {"codec": "ProRes 422", "format_id": "tiktok_standard", "filesize": std_sz, "filesize_formatted": format_bytes(std_sz) if std_sz else "Standar (No WM)", "fps": 30, "is_transcode": True}
+                }
             })
 
             music_info = tt_data.get("music_info") or {}
@@ -1051,7 +1066,7 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
 
 
 def extract_video_id(url: str) -> str:
-    """Extract 11-char YouTube video ID from URL if present."""
+    """Extract 11-char YouTube video ID or numeric TikTok video ID from URL if present."""
     if not url or not isinstance(url, str):
         return ""
     try:
@@ -1068,9 +1083,45 @@ def extract_video_id(url: str) -> str:
         path_parts = [p for p in parsed.path.strip("/").split("/") if p]
         if len(path_parts) >= 2 and path_parts[0] in ("shorts", "live", "embed", "v") and len(path_parts[1]) == 11:
             return path_parts[1]
+        if any(k in netloc for k in ("tiktok.com", "tiktokv.com")):
+            m = re.search(r'/video/(\d+)', parsed.path)
+            if m:
+                return m.group(1)
     except Exception:
         pass
     return ""
+
+
+def normalize_tiktok_url(url: str) -> str:
+    """Strips playlist/mix parameters from TikTok video URL to get canonical single-video URL."""
+    if not url:
+        return ""
+    try:
+        from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+        parsed = urlparse(url.strip())
+        qs = parse_qs(parsed.query)
+        for p in ("playlist", "mix_id", "playlist_id"):
+            qs.pop(p, None)
+        new_q = urlencode(qs, doseq=True)
+        return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_q, parsed.fragment))
+    except Exception:
+        return url
+
+
+def extract_tiktok_playlist_url(url: str) -> str:
+    """Extracts collection/playlist URL from a TikTok video-in-playlist URL."""
+    try:
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(url.strip())
+        qs = parse_qs(parsed.query)
+        mix_id = (qs.get("playlist") or qs.get("mix_id") or qs.get("playlist_id") or [None])[0]
+        m_user = re.search(r'@([\w.-]+)', parsed.path)
+        user = m_user.group(1) if m_user else "tiktok"
+        if mix_id:
+            return f"https://www.tiktok.com/@{user}/collection/playlist-{mix_id}"
+    except Exception:
+        pass
+    return url
 
 
 def is_pure_playlist_url(url: str) -> bool:
@@ -1097,6 +1148,11 @@ def is_pure_playlist_url(url: str) -> bool:
             return True
         if "/collection/" in path or "/series/" in path:
             return True
+
+        if is_tiktok_url(url):
+            has_vid = "/video/" in path
+            if ("/playlist/" in path or "/collection/" in path or "/series/" in path) and not has_vid:
+                return True
     except Exception:
         pass
     return False
@@ -1110,12 +1166,18 @@ def is_video_in_playlist_url(url: str) -> bool:
         from urllib.parse import urlparse, parse_qs
         parsed = urlparse(url.strip())
         netloc = parsed.netloc.lower()
+        path = parsed.path.lower()
         qs = parse_qs(parsed.query)
 
         if any(h in netloc for h in ("youtube.com", "youtu.be")):
             has_vid = bool(extract_video_id(url))
             has_list = "list" in qs
             return bool(has_vid and has_list)
+
+        if is_tiktok_url(url):
+            has_vid = "/video/" in path
+            has_playlist_param = any(p in qs for p in ("playlist", "mix_id", "playlist_id"))
+            return bool(has_vid and has_playlist_param)
     except Exception:
         pass
     return False
@@ -1126,16 +1188,27 @@ def is_playlist_url(url: str) -> bool:
     return is_pure_playlist_url(url) or is_video_in_playlist_url(url)
 
 
-def parse_playlist(url: str, custom_headers: dict = None, max_items: int = 150) -> dict:
+def parse_playlist(url: str, custom_headers: dict = None, max_items: int = None) -> dict:
     """Quickly extracts playlist metadata and item list without downloading manifests."""
+    target_url = url.strip()
+    is_tt = is_tiktok_url(target_url)
+
+    # For TikTok, normalize /playlist/ to /collection/ to match yt-dlp TikTokCollectionIE
+    if is_tt:
+        target_url = resolve_tiktok_url(target_url)
+        if "/playlist/" in target_url:
+            target_url = target_url.replace("/playlist/", "/collection/")
+
     opts = {
         'quiet': True,
         'no_warnings': True,
         'noplaylist': False,
         'extract_flat': 'in_playlist',
         'skip_download': True,
-        'playlistend': max_items,
     }
+    if max_items and int(max_items) > 0:
+        opts['playlistend'] = int(max_items)
+
     opts.update(get_ydl_cookie_opts())
     if custom_headers:
         opts['http_headers'] = custom_headers
@@ -1147,13 +1220,24 @@ def parse_playlist(url: str, custom_headers: dict = None, max_items: int = 150) 
     except Exception:
         pass
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    info = None
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(target_url, download=False)
+    except Exception as ydl_err:
+        if not is_tt:
+            raise
 
-    if not info:
-        raise ValueError("Failed to extract playlist metadata from URL.")
+    # Fallback crawler for TikTok if yt-dlp was blocked or returned 0 items
+    entries_raw = list(info.get("entries") or []) if info else []
+    if is_tt and len(entries_raw) == 0:
+        fallback_entries = _fetch_tiktok_collection_fallback(target_url, max_items=max_items)
+        if fallback_entries:
+            return fallback_entries
 
-    entries_raw = list(info.get("entries") or [])
+    if not info and not entries_raw:
+        raise ValueError("Gagal membaca metadata playlist dari URL.")
+
     clean_entries = []
     for item in entries_raw:
         if not item:
@@ -1161,30 +1245,280 @@ def parse_playlist(url: str, custom_headers: dict = None, max_items: int = 150) 
         item_id = item.get("id")
         item_url = item.get("url") or item.get("webpage_url")
         if item_url and not item_url.startswith("http"):
-            item_url = f"https://www.youtube.com/watch?v={item_url}"
+            if is_tt:
+                uploader = item.get("uploader") or item.get("channel") or "_"
+                item_url = f"https://www.tiktok.com/@{uploader}/video/{item_url}"
+            else:
+                item_url = f"https://www.youtube.com/watch?v={item_url}"
         elif not item_url and item_id:
-            item_url = f"https://www.youtube.com/watch?v={item_id}"
+            if is_tt:
+                uploader = item.get("uploader") or item.get("channel") or "_"
+                item_url = f"https://www.tiktok.com/@{uploader}/video/{item_id}"
+            else:
+                item_url = f"https://www.youtube.com/watch?v={item_id}"
 
         duration_sec = item.get("duration") or 0
         thumbs = item.get("thumbnails") or []
         thumb_url = thumbs[-1].get("url") if thumbs else (item.get("thumbnail") or "")
 
         clean_entries.append({
-            "id": item_id,
+            "id": str(item_id or ""),
             "title": item.get("title") or "Untitled Media",
             "url": item_url,
             "duration": format_duration(duration_sec) if duration_sec else "--:--",
             "duration_seconds": duration_sec,
-            "uploader": item.get("uploader") or item.get("channel") or "",
+            "uploader": item.get("uploader") or item.get("channel") or ("TikTok Creator" if is_tt else ""),
             "thumbnail": thumb_url
         })
 
+    title = info.get("title") if info else "TikTok Playlist"
+    uploader = info.get("uploader") or info.get("channel") if info else ("TikTok Creator" if is_tt else "Various Creators")
+
     return {
         "type": "playlist",
-        "id": info.get("id"),
-        "title": info.get("title") or "Playlist",
-        "uploader": info.get("uploader") or info.get("channel") or "Various Creators",
+        "id": (info and info.get("id")) or "playlist",
+        "title": title or "Playlist",
+        "uploader": uploader or "Various Creators",
         "count": len(clean_entries),
         "entries": clean_entries
+    }
+
+
+def _fetch_tiktok_collection_fallback(url: str, max_items: int = None) -> dict | None:
+    """Fallback extraction for TikTok collections/mixes using curl_cffi and internal endpoints with full cursor pagination."""
+    try:
+        from curl_cffi import requests
+        import re
+
+        clean_url = resolve_tiktok_url(url)
+        # Match collection/playlist ID from URL path or query params
+        m = re.search(r'/(?:playlist|collection)/[^/?#]*-?(\d+)', clean_url)
+        if not m:
+            m = re.search(r'[?&](?:playlist|collection|mix_id|playlist_id)=(\d+)', clean_url)
+        coll_id = m.group(1) if m else None
+
+        # Extract creator username
+        m_user = re.search(r'@([\w.-]+)', clean_url)
+        creator_name = m_user.group(1) if m_user else "TikTok Creator"
+
+        if not coll_id:
+            return None
+
+        headers = {
+            "Referer": "https://www.tiktok.com/",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        }
+
+        # Try collection/item_list and mix/item_list
+        api_endpoints = [
+            f"https://www.tiktok.com/api/collection/item_list/?aid=1988&collectionId={coll_id}&sourceType=113",
+            f"https://www.tiktok.com/api/mix/item_list/?aid=1988&mixId={coll_id}"
+        ]
+
+        found_items = []
+        for base_api in api_endpoints:
+            cursor = 0
+            has_more = True
+            collected = []
+            page_size = 30
+            seen_ids = set()
+
+            while has_more:
+                if max_items and len(collected) >= max_items:
+                    break
+                fetch_count = min(page_size, max_items - len(collected)) if max_items else page_size
+                req_url = f"{base_api}&count={fetch_count}&cursor={cursor}"
+                try:
+                    res = requests.get(req_url, headers=headers, impersonate="chrome120", timeout=12)
+                    if res.status_code != 200:
+                        break
+                    data = res.json()
+                    item_list = data.get("itemList") or data.get("items") or []
+                    if not item_list:
+                        break
+
+                    new_items_found = False
+                    for it in item_list:
+                        vid_id = str(it.get("id") or it.get("video_id") or "")
+                        if vid_id and vid_id not in seen_ids:
+                            seen_ids.add(vid_id)
+                            collected.append(it)
+                            new_items_found = True
+
+                    if not new_items_found:
+                        break
+
+                    has_more = bool(data.get("hasMore") or data.get("has_more"))
+                    new_cursor = data.get("cursor")
+                    if new_cursor is not None and str(new_cursor) != str(cursor):
+                        cursor = new_cursor
+                    else:
+                        cursor += len(item_list)
+                    if not has_more:
+                        break
+                except Exception:
+                    break
+
+            if collected:
+                found_items = collected
+                break
+
+        if not found_items:
+            return None
+
+        clean_entries = []
+        for it in found_items:
+            vid_id = it.get("id") or it.get("video_id")
+            if not vid_id:
+                continue
+            desc = it.get("desc") or it.get("title") or f"TikTok Video {vid_id}"
+            author = it.get("author", {}).get("uniqueId") or creator_name
+            dur = it.get("video", {}).get("duration") or 0
+            cover = it.get("video", {}).get("cover") or it.get("video", {}).get("originCover") or ""
+
+            clean_entries.append({
+                "id": str(vid_id),
+                "title": clean_stream_title(desc),
+                "url": f"https://www.tiktok.com/@{author}/video/{vid_id}",
+                "duration": format_duration(dur) if dur else "--:--",
+                "duration_seconds": dur,
+                "uploader": author,
+                "thumbnail": cover
+            })
+
+        if clean_entries:
+            return {
+                "type": "playlist",
+                "id": coll_id,
+                "title": f"TikTok Collection - @{creator_name}",
+                "uploader": f"@{creator_name}",
+                "count": len(clean_entries),
+                "entries": clean_entries
+            }
+    except Exception:
+        pass
+    return None
+
+
+def parse_batch_urls(urls: list[str], max_workers: int = 5, progress_cb=None) -> dict:
+    """
+    Parses a batch list of arbitrary video and playlist URLs (TikTok and YouTube),
+    extracting metadata concurrently and compiling them into a unified playlist structure.
+    """
+    import concurrent.futures
+
+    # Clean and deduplicate URLs
+    clean_urls = []
+    seen = set()
+    for u in urls:
+        if not u or not isinstance(u, str):
+            continue
+        cleaned = u.strip()
+        if cleaned.startswith("http://") or cleaned.startswith("https://"):
+            if cleaned not in seen:
+                seen.add(cleaned)
+                clean_urls.append(cleaned)
+
+    if not clean_urls:
+        raise ValueError("Tidak ada URL yang valid untuk diproses.")
+
+    entries = []
+    processed_count = 0
+    total = len(clean_urls)
+
+    def _process_single_url(target_url: str):
+        try:
+            # 1. TikTok Single Video
+            if is_tiktok_url(target_url):
+                # If it's a pure playlist or collection, parse as playlist
+                if is_pure_playlist_url(target_url):
+                    pl_data = parse_playlist(target_url)
+                    return pl_data.get("entries") or []
+
+                canonical = resolve_tiktok_url(target_url)
+                tt_data = fetch_tiktok_tikwm(canonical)
+                if tt_data:
+                    author_id = tt_data.get("author", {}).get("unique_id") or "tiktok"
+                    vid_id = tt_data.get("id") or extract_video_id(canonical) or ""
+                    title = clean_stream_title(tt_data.get("title") or f"TikTok Video {vid_id}")
+                    dur = tt_data.get("duration") or 0
+                    thumb = tt_data.get("cover") or tt_data.get("origin_cover") or ""
+
+                    return [{
+                        "id": str(vid_id),
+                        "title": title,
+                        "url": canonical,
+                        "duration": format_duration(dur) if dur else "--:--",
+                        "duration_seconds": dur,
+                        "uploader": f"@{author_id}",
+                        "thumbnail": thumb
+                    }]
+
+            # 2. YouTube or other media URL
+            if is_pure_playlist_url(target_url):
+                pl_data = parse_playlist(target_url)
+                return pl_data.get("entries") or []
+
+            # Single video fallback via yt-dlp extract_flat
+            opts = {
+                'quiet': True,
+                'no_warnings': True,
+                'skip_download': True,
+                'extract_flat': True,
+            }
+            opts.update(get_ydl_cookie_opts())
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(target_url, download=False)
+                if info:
+                    vid_id = info.get("id") or extract_video_id(target_url) or ""
+                    title = clean_stream_title(info.get("title") or "Video")
+                    dur = info.get("duration") or 0
+                    thumbs = info.get("thumbnails") or []
+                    thumb = thumbs[-1].get("url") if thumbs else (info.get("thumbnail") or "")
+                    author = info.get("uploader") or info.get("channel") or ""
+
+                    return [{
+                        "id": str(vid_id),
+                        "title": title,
+                        "url": target_url,
+                        "duration": format_duration(dur) if dur else "--:--",
+                        "duration_seconds": dur,
+                        "uploader": author,
+                        "thumbnail": thumb
+                    }]
+        except Exception as e:
+            # Fallback placeholder so user can still see and attempt download
+            vid_id = extract_video_id(target_url) or ""
+            return [{
+                "id": str(vid_id),
+                "title": f"Media ({target_url[:45]}...)",
+                "url": target_url,
+                "duration": "--:--",
+                "duration_seconds": 0,
+                "uploader": "Web Media",
+                "thumbnail": ""
+            }]
+        return []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(_process_single_url, u): u for u in clean_urls}
+        for future in concurrent.futures.as_completed(futures):
+            res_items = future.result()
+            if res_items:
+                entries.extend(res_items)
+            processed_count += 1
+            if progress_cb:
+                try:
+                    progress_cb(processed_count, total)
+                except Exception:
+                    pass
+
+    return {
+        "type": "playlist",
+        "id": "batch_queue",
+        "title": f"Batch Ingestion ({len(entries)} Media)",
+        "uploader": "Multi-Source Batch Ingestion",
+        "count": len(entries),
+        "entries": entries
     }
 

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QComboBox, QMessageBox, QSizePolicy, QApplication
 )
 from backend.i18n import t
+from backend.parser import is_tiktok_url
 
 class PlaylistItemCard(QFrame):
     """Individual item row inside playlist queue."""
@@ -436,11 +437,20 @@ class PlaylistDialog(QDialog):
 
         # Quality Preset Dropdown
         self.combo_quality = QComboBox(self)
-        self.combo_quality.addItem("1080p | Full HD (MP4)", {"height": 1080, "mode": "video", "format": "mp4", "codec_preference": "compatible"})
-        self.combo_quality.addItem("Best Resolution | Max (MKV)", {"height": None, "mode": "video", "format": "mkv", "codec_preference": "compatible"})
-        self.combo_quality.addItem("720p | HD (MP4)", {"height": 720, "mode": "video", "format": "mp4", "codec_preference": "compatible"})
+        entries = self.playlist_data.get("entries") or []
+        has_tiktok = any(is_tiktok_url(e.get("url", "")) for e in entries) or "tiktok" in str(self.playlist_data.get("id", "")).lower()
+
+        # Preset 1: Default - Kualitas Asli (Source) / Resolusi Maksimal MP4
+        if has_tiktok:
+            self.combo_quality.addItem("Kualitas Asli (Source) | Resolusi Maksimal (No Watermark MP4)", {"height": None, "mode": "video", "format": "mp4", "format_id": "tiktok_original", "codec_preference": "original"})
+        else:
+            self.combo_quality.addItem("Kualitas Asli (Source) | Resolusi Maksimal (MP4)", {"height": None, "mode": "video", "format": "mp4", "format_id": "source", "codec_preference": "original"})
+
+        self.combo_quality.addItem("Best Resolution | Resolusi Maksimal (MKV)", {"height": None, "mode": "video", "format": "mkv", "format_id": "source", "codec_preference": "original"})
+        self.combo_quality.addItem("1080p | Full HD (MP4)", {"height": 1080, "mode": "video", "format": "mp4", "format_id": "1080p", "codec_preference": "compatible"})
+        self.combo_quality.addItem("720p | HD (MP4)", {"height": 720, "mode": "video", "format": "mp4", "format_id": "720p", "codec_preference": "compatible"})
         self.combo_quality.addItem("Audio Only | MP3 320k", {"mode": "audio", "format": "mp3", "audio_quality": "320"})
-        self.combo_quality.addItem("Audio Only | M4A Original", {"mode": "audio", "format": "m4a"})
+        self.combo_quality.addItem("Audio Only | M4A Original", {"mode": "audio", "format": "m4a", "audio_quality": "original"})
         t_layout.addWidget(self.combo_quality, 1)
 
         b_layout.addWidget(toolbar)

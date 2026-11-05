@@ -22,7 +22,8 @@ from backend.parser import (
     parse_url, format_bytes, format_duration, format_duration_hms,
     format_time_label, is_playlist_url, is_pure_playlist_url,
     is_video_in_playlist_url, extract_video_id, parse_playlist,
-    normalize_youtube_url
+    normalize_youtube_url, normalize_tiktok_url, extract_tiktok_playlist_url,
+    is_tiktok_url, parse_batch_urls
 )
 from backend.downloader import download_manager, active_tasks
 from backend.history import get_history
@@ -37,6 +38,7 @@ from ui.dialogs.history_dialog import HistoryDialog
 from ui.dialogs.user_dialog import WhoAreYouDialog
 from ui.dialogs.profile_dialog import UserProfileDialog
 from ui.dialogs.playlist_dialog import PlaylistDialog, PlaylistPromptDialog
+from ui.dialogs.batch_links_dialog import BatchLinksDialog
 from ui.dialogs.trimmer_dialog import VisualTrimmerDialog
 
 
@@ -63,6 +65,28 @@ class ParseWorker(QRunnable):
                 data = parse_playlist(self.url, custom_headers=custom_headers)
             else:
                 data = parse_url(self.url, custom_headers=custom_headers, stream_title=self.stream_title)
+            self.signals.finished.emit(data)
+        except Exception as e:
+            self.signals.error.emit(str(e))
+
+
+class BatchParseSignals(QObject):
+    progress = Signal(int, int)
+    finished = Signal(dict)
+    error = Signal(str)
+
+class BatchParseWorker(QRunnable):
+    def __init__(self, urls: list[str]):
+        super().__init__()
+        self.urls = urls
+        self.signals = BatchParseSignals()
+
+    @Slot()
+    def run(self):
+        try:
+            def _prog(cur, tot):
+                self.signals.progress.emit(cur, tot)
+            data = parse_batch_urls(self.urls, progress_cb=_prog)
             self.signals.finished.emit(data)
         except Exception as e:
             self.signals.error.emit(str(e))
@@ -345,6 +369,35 @@ class MainWindow(QMainWindow):
         """)
         self.btn_paste.clicked.connect(self._paste_clipboard)
         input_row.addWidget(self.btn_paste)
+
+        # Batch Multi-Link Button
+        self.btn_batch = QPushButton(t("batch_links_btn"), self)
+        self.btn_batch.setFixedHeight(32)
+        self.btn_batch.setMinimumWidth(88)
+        self.btn_batch.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.btn_batch.setToolTip(t("batch_links_btn_title"))
+        self.btn_batch.setStyleSheet("""
+            QPushButton {
+                background-color: #16171d;
+                border: 1px solid #27272a;
+                border-radius: 6px;
+                color: #38bdf8;
+                font-family: 'JetBrains Mono', monospace;
+                font-weight: 700;
+                font-size: 11px;
+                padding: 0 10px;
+            }
+            QPushButton:hover {
+                background-color: #22232c;
+                border-color: #38bdf8;
+                color: #7dd3fc;
+            }
+            QPushButton:pressed {
+                background-color: #111216;
+            }
+        """)
+        self.btn_batch.clicked.connect(self._open_batch_dialog)
+        input_row.addWidget(self.btn_batch)
 
         # Primary Action CTA Button
         self.btn_analyze = QPushButton(t("analyze_btn"), self)
@@ -674,7 +727,11 @@ class MainWindow(QMainWindow):
     def _paste_clipboard(self):
         clip = QApplication.clipboard().text()
         if clip:
-            self.txt_url.setText(clip.strip())
+            lines = [l.strip() for l in clip.strip().splitlines() if "http://" in l or "https://" in l]
+            if len(lines) > 1:
+                self._open_batch_dialog(initial_text=clip)
+            else:
+                self.txt_url.setText(clip.strip())
 
     def _start_analysis(self):
         raw_url = self.txt_url.text().strip()
@@ -685,7 +742,7 @@ class MainWindow(QMainWindow):
         target_vid = extract_video_id(raw_url)
 
         # Check URL type:
-        # Case A: Video inside a playlist (e.g. watch?v=...&list=...&index=...)
+        # Case A: Video inside a playlist (e.g. watch?v=...&list=... or tiktok?playlist=...)
         if is_video_in_playlist_url(raw_url):
             prompt = PlaylistPromptDialog(raw_url, parent=self)
             prompt.exec()
@@ -695,12 +752,18 @@ class MainWindow(QMainWindow):
                 return
 
             if choice == "single":
-                clean_url = normalize_youtube_url(raw_url)
+                if is_tiktok_url(raw_url):
+                    clean_url = normalize_tiktok_url(raw_url)
+                else:
+                    clean_url = normalize_youtube_url(raw_url)
                 self.txt_url.setText(clean_url)
                 url = clean_url
                 is_pl = False
             else:  # "playlist"
-                url = raw_url
+                if is_tiktok_url(raw_url):
+                    url = extract_tiktok_playlist_url(raw_url)
+                else:
+                    url = raw_url
                 is_pl = True
         elif is_pure_playlist_url(raw_url):
             # Case B: Pure playlist URL without single video ID
@@ -708,7 +771,10 @@ class MainWindow(QMainWindow):
             is_pl = True
         else:
             # Case C: Regular single video or generic stream
-            clean_url = normalize_youtube_url(raw_url)
+            if is_tiktok_url(raw_url):
+                clean_url = normalize_tiktok_url(raw_url)
+            else:
+                clean_url = normalize_youtube_url(raw_url)
             if clean_url != raw_url:
                 self.txt_url.setText(clean_url)
             url = clean_url
@@ -781,6 +847,31 @@ class MainWindow(QMainWindow):
         self.btn_analyze.setText(t("analyze_btn"))
         QMessageBox.critical(self, t("err_parse_failed_title"), t("err_parse_failed_msg").format(err=err))
 
+    def _open_batch_dialog(self, initial_text: str = ""):
+        dlg = BatchLinksDialog(initial_text=initial_text, parent=self)
+        dlg.links_submitted.connect(self._on_batch_links_submitted)
+        dlg.exec()
+
+    def _on_batch_links_submitted(self, urls: list):
+        if not urls:
+            return
+        if len(urls) == 1:
+            self.txt_url.setText(urls[0])
+            self._start_analysis()
+            return
+
+        self.btn_analyze.setEnabled(False)
+        self.btn_analyze.setText(f"MEMBACA {len(urls)} MEDIA...")
+        self.result_box.setVisible(False)
+
+        worker = BatchParseWorker(urls)
+        def _on_batch_prog(cur, tot):
+            self.btn_analyze.setText(f"MEMBACA [{cur}/{tot}] MEDIA...")
+        worker.signals.progress.connect(_on_batch_prog)
+        worker.signals.finished.connect(self._on_parse_success)
+        worker.signals.error.connect(self._on_parse_error)
+        self.thread_pool.start(worker)
+
     def _open_playlist_dialog(self, data: dict):
         target_vid = getattr(self, "_last_parsed_target_vid", None)
         dialog = PlaylistDialog(data, target_video_id=target_vid, parent=self)
@@ -793,6 +884,7 @@ class MainWindow(QMainWindow):
         height = config.get("height")
         codec_pref = config.get("codec_preference", "compatible")
         audio_quality = config.get("audio_quality", "320")
+        config_format_id = config.get("format_id")
 
         ref = self.txt_referer.text().strip() if self.txt_referer.isVisible() and self.txt_referer.text().strip() else None
 
@@ -801,11 +893,27 @@ class MainWindow(QMainWindow):
             item_url = item.get("url")
             item_title = item.get("title") or "Media"
 
+            # Determine appropriate format_id and options per item platform
+            is_tt = is_tiktok_url(item_url)
+            if is_tt:
+                if config_format_id in ("source", "tiktok_original") or not height:
+                    target_fid = "tiktok_original"
+                elif height and height <= 720:
+                    target_fid = "tiktok_standard"
+                else:
+                    target_fid = "tiktok_hd"
+            else:
+                if config_format_id in ("source", "tiktok_original", "best") or not height:
+                    target_fid = "best"
+                else:
+                    target_fid = None
+
             options = {
                 "title": item_title,
                 "mode": mode,
                 "format": chosen_format,
                 "height": height,
+                "format_id": target_fid,
                 "codec_preference": codec_pref,
                 "audio_quality": audio_quality,
                 "duration": item.get("duration", "--"),
@@ -813,6 +921,8 @@ class MainWindow(QMainWindow):
                 "thumbnail": item.get("thumbnail", ""),
                 "referer": ref
             }
+            if target_fid == "tiktok_original" or (not is_tt and not height):
+                options["filesize_approx"] = "Kualitas Asli (Source)"
 
             try:
                 task_id = download_manager.start_download(item_url, options)

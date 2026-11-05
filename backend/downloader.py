@@ -1019,7 +1019,7 @@ class DownloadManager:
                             "bestvideo+bestaudio"
                         )
                 # If a specific stream format_id was chosen (from format card)
-                elif format_id and format_id != "best" and not str(format_id).startswith("tiktok_"):
+                elif format_id and format_id not in ("best", "source") and not str(format_id).startswith("tiktok_"):
                     if height:
                         ydl_opts['format'] = (
                             f"{format_id}+bestaudio[ext=m4a]/"
@@ -1572,7 +1572,7 @@ class DownloadManager:
             dl_url = None
 
             # If user wants Original File Size or HD, prioritize the genuine uncompressed original file
-            if format_id in ("tiktok_original", "tiktok_hd") or not format_id:
+            if format_id in ("tiktok_original", "tiktok_hd", "source") or not format_id:
                 # 1. Check if a direct original URL was already provided in options
                 direct_opt = options.get("direct_url")
                 if direct_opt and ("_original.mp4" in direct_opt or "tokcdn.com" in direct_opt):
