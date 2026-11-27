@@ -60,7 +60,8 @@ class PlaylistItemCard(QFrame):
 
         dur_str = item_data.get("duration") or "--:--"
         uploader = item_data.get("uploader") or ""
-        meta_sub = f"DURATION: {dur_str}"
+        is_photo_item = bool(item_data.get("is_photo") or dur_str == "Foto")
+        meta_sub = "TIPE: Foto (Kualitas Asli)" if is_photo_item else f"DURATION: {dur_str}"
         if uploader:
             meta_sub += f" | CREATOR: {uploader}"
 
@@ -439,9 +440,12 @@ class PlaylistDialog(QDialog):
         self.combo_quality = QComboBox(self)
         entries = self.playlist_data.get("entries") or []
         has_tiktok = any(is_tiktok_url(e.get("url", "")) for e in entries) or "tiktok" in str(self.playlist_data.get("id", "")).lower()
+        has_photo = any(e.get("is_photo") or e.get("duration") == "Foto" for e in entries)
 
-        # Preset 1: Default - Kualitas Asli (Source) / Resolusi Maksimal MP4
-        if has_tiktok:
+        # Preset 1: Default - Kualitas Asli (Source) / Resolusi Maksimal MP4 / Photo
+        if has_photo:
+            self.combo_quality.addItem("Kualitas Asli (Source) | Foto / Media Penuh (JPG/MP4)", {"height": None, "mode": "video", "format": "mp4", "format_id": "source", "codec_preference": "original"})
+        elif has_tiktok:
             self.combo_quality.addItem("Kualitas Asli (Source) | Resolusi Maksimal (No Watermark MP4)", {"height": None, "mode": "video", "format": "mp4", "format_id": "tiktok_original", "codec_preference": "original"})
         else:
             self.combo_quality.addItem("Kualitas Asli (Source) | Resolusi Maksimal (MP4)", {"height": None, "mode": "video", "format": "mp4", "format_id": "source", "codec_preference": "original"})

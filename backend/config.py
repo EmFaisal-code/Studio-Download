@@ -1,9 +1,29 @@
 import os
 import sys
 import json
+import threading
 from pathlib import Path
 
 _APP_DIR_CACHE: Path | None = None
+_SETTINGS_LOCK = threading.RLock()
+_USERS_LOCK = threading.RLock()
+
+
+def _atomic_write_json(target_path: Path, data):
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.parent / f".{target_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 def _is_directory_writable(dir_path: Path) -> bool:
     try:
@@ -303,79 +323,80 @@ def register_and_activate_user(username: str, role: str = "Video Editor (Univers
 
 def get_users_registry():
     """Retrieve list of locally saved user profiles on this machine."""
-    try:
-        if not USERS_FILE.exists():
+    with _USERS_LOCK:
+        try:
+            if not USERS_FILE.exists():
+                return []
+            with open(USERS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
             return []
-        with open(USERS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []
 
 def save_user_to_registry(profile: dict):
     """Save or update user profile locally on this machine."""
-    users = get_users_registry()
-    user_id = profile.get("user_id")
-    found = False
-    for i, u in enumerate(users):
-        if u.get("user_id") == user_id or u.get("username") == profile.get("username"):
-            users[i] = profile
-            found = True
-            break
-    if not found:
-        users.append(profile)
-    try:
-        USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(USERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(users, f, indent=4)
-    except Exception as e:
-        print(f"[!] Warning: Failed to write to {USERS_FILE}: {e}")
-    return users
+    with _USERS_LOCK:
+        users = get_users_registry()
+        user_id = profile.get("user_id")
+        found = False
+        for i, u in enumerate(users):
+            if u.get("user_id") == user_id or u.get("username") == profile.get("username"):
+                users[i] = profile
+                found = True
+                break
+        if not found:
+            users.append(profile)
+        try:
+            _atomic_write_json(USERS_FILE, users)
+        except Exception as e:
+            print(f"[!] Warning: Failed to write to {USERS_FILE}: {e}")
+        return users
 
 
 def get_settings():
-    if not SETTINGS_FILE.exists():
+    with _SETTINGS_LOCK:
+        if not SETTINGS_FILE.exists():
+            try:
+                save_settings(DEFAULT_SETTINGS)
+            except Exception:
+                pass
+            return DEFAULT_SETTINGS.copy()
         try:
-            save_settings(DEFAULT_SETTINGS)
-        except Exception:
-            pass
-        return DEFAULT_SETTINGS.copy()
-    try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            # Ensure all default keys exist
-            for k, v in DEFAULT_SETTINGS.items():
-                if k not in data:
-                    data[k] = v
-            if "download_dir" in data:
-                data["download_dir"] = os.path.normpath(str(data["download_dir"]))
-            return data
-    except Exception as e:
-        print(f"[!] Warning: Failed to read settings from {SETTINGS_FILE}: {e}")
-        return DEFAULT_SETTINGS.copy()
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                # Ensure all default keys exist
+                for k, v in DEFAULT_SETTINGS.items():
+                    if k not in data:
+                        data[k] = v
+                if "download_dir" in data:
+                    data["download_dir"] = os.path.normpath(str(data["download_dir"]))
+                return data
+        except Exception as e:
+            print(f"[!] Warning: Failed to read settings from {SETTINGS_FILE}: {e}")
+            return DEFAULT_SETTINGS.copy()
 
 def save_settings(new_settings):
-    try:
-        current = get_settings() if SETTINGS_FILE.exists() else DEFAULT_SETTINGS.copy()
-        current.update(new_settings)
-        if "download_dir" in current:
-            current["download_dir"] = os.path.normpath(str(current["download_dir"]))
-        # Ensure download directory exists
+    with _SETTINGS_LOCK:
         try:
-            download_dir = Path(current["download_dir"])
-            download_dir.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
-        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(current, f, indent=4)
-        return current
-    except Exception as e:
-        print(f"[!] Warning: Failed to write settings to {SETTINGS_FILE}: {e}")
-        try:
+            current = get_settings() if SETTINGS_FILE.exists() else DEFAULT_SETTINGS.copy()
             current.update(new_settings)
+            if "download_dir" in current:
+                current["download_dir"] = os.path.normpath(str(current["download_dir"]))
+            # Ensure download directory exists
+            try:
+                download_dir = Path(current["download_dir"])
+                download_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+            _atomic_write_json(SETTINGS_FILE, current)
             return current
-        except Exception:
-            return DEFAULT_SETTINGS.copy()
+        except Exception as e:
+            print(f"[!] Warning: Failed to write settings to {SETTINGS_FILE}: {e}")
+            try:
+                current.update(new_settings)
+                return current
+            except Exception:
+                return DEFAULT_SETTINGS.copy()
 
 def get_ydl_cookie_opts():
     """Builds cookie, JS runtime, and EJS solver options for yt-dlp to bypass bot checks."""

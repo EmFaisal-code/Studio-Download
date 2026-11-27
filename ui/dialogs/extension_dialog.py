@@ -196,16 +196,16 @@ class ExtensionDialog(QDialog):
             if os.path.exists(self.ext_path_str):
                 os.startfile(self.ext_path_str)
             else:
-                subprocess.Popen(f'explorer "{self.ext_path_str}"')
+                subprocess.Popen(["explorer.exe", os.path.normpath(self.ext_path_str)])
         except Exception:
-            subprocess.Popen(f'explorer "{self.ext_path_str}"')
+            subprocess.Popen(["explorer.exe", os.path.normpath(self.ext_path_str)])
 
     def _copy_path(self):
         QApplication.clipboard().setText(self.ext_path_str)
         self.btn_copy_path.setText(t("copied_badge"))
-        QTimer.singleShot(2000, lambda: self.btn_copy_path.setText(t("btn_copy_ext_path")))
+        QTimer.singleShot(2000, self.btn_copy_path, lambda: self.btn_copy_path.setText(t("btn_copy_ext_path")))
 
     def _copy_text(self, text, btn):
         QApplication.clipboard().setText(text)
         btn.setText(t("copied_badge"))
-        QTimer.singleShot(2000, lambda: btn.setText(t("btn_copy_ext_url")))
+        QTimer.singleShot(2000, btn, lambda: btn.setText(t("btn_copy_ext_url")))

@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import (
-    Qt, QObject, Signal, QRunnable, QThreadPool, Slot, QUrl
+    Qt, QObject, Signal, QRunnable, QThreadPool, Slot, QUrl, QTimer
 )
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -23,7 +23,7 @@ from backend.parser import (
     format_time_label, is_playlist_url, is_pure_playlist_url,
     is_video_in_playlist_url, extract_video_id, parse_playlist,
     normalize_youtube_url, normalize_tiktok_url, extract_tiktok_playlist_url,
-    is_tiktok_url, parse_batch_urls
+    is_tiktok_url, is_instagram_url, normalize_instagram_url, parse_batch_urls
 )
 from backend.downloader import download_manager, active_tasks
 from backend.history import get_history
@@ -49,25 +49,52 @@ class ParseSignals(QObject):
     error = Signal(str)
 
 class ParseWorker(QRunnable):
-    def __init__(self, url: str, stream_title: str = None, referer: str = None, is_playlist: bool = False):
+    def __init__(self, url: str, stream_title: str = None, referer: str = None, is_playlist: bool = False, cookie: str = None, user_agent: str = None):
         super().__init__()
         self.url = url
         self.stream_title = stream_title
         self.referer = referer
+        self.cookie = cookie
+        self.user_agent = user_agent
         self.is_playlist = is_playlist
         self.signals = ParseSignals()
 
     @Slot()
     def run(self):
         try:
-            custom_headers = {"Referer": self.referer} if self.referer else None
+            custom_headers = {}
+            if self.referer:
+                custom_headers["Referer"] = self.referer
+            if self.cookie:
+                custom_headers["Cookie"] = self.cookie
+            if self.user_agent:
+                custom_headers["User-Agent"] = self.user_agent
             if self.is_playlist:
-                data = parse_playlist(self.url, custom_headers=custom_headers)
+                data = parse_playlist(self.url, custom_headers=custom_headers or None)
             else:
-                data = parse_url(self.url, custom_headers=custom_headers, stream_title=self.stream_title)
+                data = parse_url(self.url, custom_headers=custom_headers or None, stream_title=self.stream_title)
             self.signals.finished.emit(data)
         except Exception as e:
             self.signals.error.emit(str(e))
+
+
+class UpdateCheckSignals(QObject):
+    finished = Signal(dict)
+
+
+class UpdateCheckWorker(QRunnable):
+    def __init__(self):
+        super().__init__()
+        self.signals = UpdateCheckSignals()
+
+    @Slot()
+    def run(self):
+        try:
+            from backend.telemetry import fetch_cloud_config
+            cfg = fetch_cloud_config() or {}
+            self.signals.finished.emit(cfg)
+        except Exception:
+            self.signals.finished.emit({})
 
 
 class BatchParseSignals(QObject):
@@ -770,9 +797,11 @@ class MainWindow(QMainWindow):
             url = raw_url
             is_pl = True
         else:
-            # Case C: Regular single video or generic stream
+            # Case C: Regular single video, Instagram post/carousel, or generic stream
             if is_tiktok_url(raw_url):
                 clean_url = normalize_tiktok_url(raw_url)
+            elif is_instagram_url(raw_url):
+                clean_url = normalize_instagram_url(raw_url)
             else:
                 clean_url = normalize_youtube_url(raw_url)
             if clean_url != raw_url:
@@ -785,7 +814,24 @@ class MainWindow(QMainWindow):
         self.result_box.setVisible(False)
 
         ref = self.txt_referer.text().strip() if self.txt_referer.isVisible() else None
-        worker = ParseWorker(url, referer=ref, is_playlist=is_pl)
+        pending_meta = getattr(self, "_pending_stream_meta", None) or {}
+        if pending_meta.get("url") == url or pending_meta.get("raw_url") == raw_url:
+            st_title = pending_meta.get("title") or None
+            st_cookie = pending_meta.get("cookie") or None
+            st_ua = pending_meta.get("user_agent") or None
+            self._active_stream_headers = {
+                "cookie": st_cookie,
+                "user_agent": st_ua,
+                "url": url,
+            }
+        else:
+            st_title = None
+            st_cookie = None
+            st_ua = None
+            self._active_stream_headers = {}
+        self._pending_stream_meta = None
+
+        worker = ParseWorker(url, stream_title=st_title, referer=ref, is_playlist=is_pl, cookie=st_cookie, user_agent=st_ua)
         self._last_parsed_target_vid = target_vid if is_pl else None
         worker.signals.finished.connect(self._on_parse_success)
         worker.signals.error.connect(self._on_parse_error)
@@ -873,7 +919,7 @@ class MainWindow(QMainWindow):
         self.thread_pool.start(worker)
 
     def _open_playlist_dialog(self, data: dict):
-        target_vid = getattr(self, "_last_parsed_target_vid", None)
+        target_vid = data.get("target_video_id") or getattr(self, "_last_parsed_target_vid", None)
         dialog = PlaylistDialog(data, target_video_id=target_vid, parent=self)
         dialog.batch_confirmed.connect(self._on_playlist_batch_confirmed)
         dialog.exec()
@@ -895,34 +941,53 @@ class MainWindow(QMainWindow):
 
             # Determine appropriate format_id and options per item platform
             is_tt = is_tiktok_url(item_url)
-            if is_tt:
-                if config_format_id in ("source", "tiktok_original") or not height:
-                    target_fid = "tiktok_original"
-                elif height and height <= 720:
-                    target_fid = "tiktok_standard"
-                else:
-                    target_fid = "tiktok_hd"
+            is_photo_item = bool(item.get("is_photo") or item.get("duration") == "Foto")
+            if is_photo_item:
+                options = {
+                    "title": item_title,
+                    "mode": "video",
+                    "format": "jpg",
+                    "height": None,
+                    "format_id": "source_photo",
+                    "is_photo": True,
+                    "direct_url": item.get("direct_url") or item.get("thumbnail"),
+                    "filesize_approx": "Kualitas Asli (Foto)",
+                    "duration": "Foto",
+                    "duration_seconds": 0,
+                    "thumbnail": item.get("thumbnail", ""),
+                    "referer": ref
+                }
             else:
-                if config_format_id in ("source", "tiktok_original", "best") or not height:
-                    target_fid = "best"
+                if is_tt:
+                    if config_format_id in ("source", "tiktok_original") or not height:
+                        target_fid = "tiktok_original"
+                    elif height and height <= 720:
+                        target_fid = "tiktok_standard"
+                    else:
+                        target_fid = "tiktok_hd"
                 else:
-                    target_fid = None
+                    if config_format_id in ("source", "tiktok_original", "best") or not height:
+                        target_fid = "best"
+                    else:
+                        target_fid = None
 
-            options = {
-                "title": item_title,
-                "mode": mode,
-                "format": chosen_format,
-                "height": height,
-                "format_id": target_fid,
-                "codec_preference": codec_pref,
-                "audio_quality": audio_quality,
-                "duration": item.get("duration", "--"),
-                "duration_seconds": item.get("duration_seconds", 0),
-                "thumbnail": item.get("thumbnail", ""),
-                "referer": ref
-            }
-            if target_fid == "tiktok_original" or (not is_tt and not height):
-                options["filesize_approx"] = "Kualitas Asli (Source)"
+                options = {
+                    "title": item_title,
+                    "mode": mode,
+                    "format": chosen_format,
+                    "height": height,
+                    "format_id": target_fid,
+                    "codec_preference": codec_pref,
+                    "audio_quality": audio_quality,
+                    "duration": item.get("duration", "--"),
+                    "duration_seconds": item.get("duration_seconds", 0),
+                    "thumbnail": item.get("thumbnail", ""),
+                    "referer": ref
+                }
+                if item.get("playlist_items"):
+                    options["playlist_items"] = str(item["playlist_items"])
+                if target_fid == "tiktok_original" or (not is_tt and not height):
+                    options["filesize_approx"] = "Kualitas Asli (Source)"
 
             try:
                 task_id = download_manager.start_download(item_url, options)
@@ -1241,6 +1306,11 @@ class MainWindow(QMainWindow):
             "codec_preference": codec_map.get(self.combo_codec.currentIndex(), "compatible"),
             "referer": self.txt_referer.text().strip() if self.txt_referer.isVisible() else None
         }
+        stream_hdrs = getattr(self, "_active_stream_headers", None) or {}
+        if stream_hdrs.get("cookie"):
+            options["cookie"] = stream_hdrs["cookie"]
+        if stream_hdrs.get("user_agent"):
+            options["user_agent"] = stream_hdrs["user_agent"]
 
         if self.selected_format:
             options["format_id"] = self.selected_format.get("format_id")
@@ -1249,6 +1319,9 @@ class MainWindow(QMainWindow):
             options["filesize_bytes"] = self.selected_format.get("filesize", 0)
             if self.selected_format.get("direct_url"):
                 options["direct_url"] = self.selected_format.get("direct_url")
+            if self.selected_format.get("is_photo") or self.selected_format.get("format_id") == "source_photo":
+                options["is_photo"] = True
+                options["format"] = "jpg"
             if self.active_mode == "audio":
                 options["audio_quality"] = self.selected_format.get("quality", "320")
 
@@ -1410,7 +1483,7 @@ class MainWindow(QMainWindow):
         try:
             os.startfile(out_dir)
         except Exception:
-            subprocess.Popen(f'explorer "{os.path.normpath(out_dir)}"')
+            subprocess.Popen(["explorer.exe", os.path.normpath(out_dir)])
 
     def _open_history_dialog(self):
         dlg = HistoryDialog(self)
@@ -1471,11 +1544,17 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_remote_stream_received(self, data: dict):
-        url = (data.get("url") or "").strip()
-        if not url:
+        raw_url = (data.get("url") or "").strip()
+        if not raw_url:
             return
-        from backend.parser import normalize_youtube_url
-        url = normalize_youtube_url(url)
+        url = normalize_instagram_url(raw_url) if is_instagram_url(raw_url) else normalize_youtube_url(raw_url)
+        self._pending_stream_meta = {
+            "url": url,
+            "raw_url": raw_url,
+            "title": (data.get("title") or "").strip(),
+            "cookie": (data.get("cookie") or "").strip(),
+            "user_agent": (data.get("user_agent") or "").strip(),
+        }
         self.txt_url.setText(url)
         referer = (data.get("referer") or "").strip()
         if referer:
@@ -1490,10 +1569,17 @@ class MainWindow(QMainWindow):
         self._start_analysis()
 
     def _on_cookies_updated(self, cookie_path: str):
-        if hasattr(self, "status_tag"):
+        if hasattr(self, "status_tag") and self.status_tag is not None:
             self.status_tag.setText("[COOKIES_SYNCED]")
             self.status_tag.setStyleSheet("color: #34d399; font-weight: 700;")
-            QTimer.singleShot(3000, lambda: self.status_tag.setText("// ENGINE_READY"))
+            QTimer.singleShot(3000, self.status_tag, lambda: self.status_tag.setText("// ENGINE_READY"))
+        elif hasattr(self, "tray_icon") and self.tray_icon and self.tray_icon.isVisible():
+            self.tray_icon.showMessage(
+                "Studio Download",
+                "Cookies browser (YouTube/TikTok/Instagram) berhasil disinkronkan.",
+                QSystemTrayIcon.Information,
+                3000
+            )
 
     def _open_settings_dialog(self):
         dlg = SettingsDialog(self)
@@ -1724,11 +1810,39 @@ class MainWindow(QMainWindow):
 
     def _check_for_updates(self):
         self._restore_from_tray()
-        QMessageBox.information(
-            self,
-            "Studio Download",
-            f"Studio Download v1.0\n\n{t('dialog_info')}: Anda menggunakan versi terbaru (Up to date)."
-        )
+        worker = UpdateCheckWorker()
+        worker.signals.finished.connect(self._on_update_check_result)
+        self.thread_pool.start(worker)
+
+    def _on_update_check_result(self, cfg: dict):
+        current_version = "1.0"
+        latest_version = (cfg.get("latest_version") or {}).get("value") or current_version
+        download_url = (cfg.get("download_url") or {}).get("value") or "https://github.com/EmFaisal-code/Studio-Download/releases"
+        update_message = (cfg.get("update_message") or {}).get("value") or ""
+
+        def _parse_ver(v_str):
+            parts = []
+            for p in str(v_str).lower().replace("v", "").strip().split("."):
+                try:
+                    parts.append(int(p))
+                except ValueError:
+                    parts.append(0)
+            return parts or [0]
+
+        if _parse_ver(latest_version) > _parse_ver(current_version):
+            msg = f"Versi baru Studio Download v{latest_version} tersedia (saat ini v{current_version})."
+            if update_message:
+                msg += f"\n\n{update_message}"
+            msg += "\n\nBuka halaman unduhan sekarang?"
+            ans = QMessageBox.question(self, "Pembaruan Tersedia", msg, QMessageBox.Yes | QMessageBox.No)
+            if ans == QMessageBox.Yes:
+                QDesktopServices.openUrl(QUrl(download_url))
+        else:
+            QMessageBox.information(
+                self,
+                "Studio Download",
+                f"Studio Download v{current_version}\n\n{t('dialog_info')}: Anda menggunakan versi terbaru (Up to date)."
+            )
 
     def _force_quit(self):
         running = any(

@@ -811,9 +811,9 @@ class SettingsDialog(QDialog):
             if os.path.exists(cur):
                 os.startfile(cur)
             else:
-                subprocess.Popen(f'explorer "{cur}"')
+                subprocess.Popen(["explorer.exe", os.path.normpath(cur)])
         except Exception:
-            subprocess.Popen(f'explorer "{cur}"')
+            subprocess.Popen(["explorer.exe", os.path.normpath(cur)])
 
     def _import_cookie(self):
         chosen, _ = QFileDialog.getOpenFileName(self, t("import_cookies_dlg_title"), os.path.expanduser("~"), "Text Files (*.txt);;All Files (*)")
@@ -841,24 +841,24 @@ class SettingsDialog(QDialog):
             QMessageBox.critical(self, t("dialog_error"), t("cookies_delete_failed").format(err=e))
 
     def _open_ext_folder(self):
-        norm_path = self.ext_path_str
+        norm_path = os.path.normpath(self.ext_path_str)
         try:
             if os.path.exists(norm_path):
                 os.startfile(norm_path)
             else:
-                subprocess.Popen(f'explorer "{norm_path}"')
+                subprocess.Popen(["explorer.exe", norm_path])
         except Exception:
-            subprocess.Popen(f'explorer "{norm_path}"')
+            subprocess.Popen(["explorer.exe", norm_path])
 
     def _copy_ext_path(self):
         QApplication.clipboard().setText(self.ext_path_str)
         self.btn_copy_ext_path.setText(t("copied_badge"))
-        QTimer.singleShot(2000, lambda: self.btn_copy_ext_path.setText(t("btn_copy_ext_path")))
+        QTimer.singleShot(2000, self.btn_copy_ext_path, lambda: self.btn_copy_ext_path.setText(t("btn_copy_ext_path")))
 
     def _copy_text(self, text, btn):
         QApplication.clipboard().setText(text)
         btn.setText(t("copied_badge"))
-        QTimer.singleShot(2000, lambda: btn.setText(t("btn_copy_ext_url")))
+        QTimer.singleShot(2000, btn, lambda: btn.setText(t("btn_copy_ext_url")))
 
     def _save(self):
         settings = get_settings()

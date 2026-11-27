@@ -628,20 +628,20 @@ function renderAnalysisResult(info) {
       card.innerHTML = `
         <div class="format-header mono">
           <span class="format-num dev-only">#0${idx + 1}</span>
-          <span class="format-res">${res.label}</span>
+          <span class="format-res">${escapeHtml(res.label)}</span>
         </div>
         <div class="format-code-body mono">
           <div class="format-row">
             <span class="c-key"><span class="lbl-dev">FPS:</span><span class="lbl-normal">Kecepatan:</span></span>
-            <span class="c-val">${res.fps} fps</span>
+            <span class="c-val">${escapeHtml(res.fps)} fps</span>
           </div>
           <div class="format-row">
             <span class="c-key"><span class="lbl-dev">CODEC:</span><span class="lbl-normal">Format:</span></span>
-            <span class="c-val">${res.codec || 'VP9'}</span>
+            <span class="c-val">${escapeHtml(res.codec || 'VP9')}</span>
           </div>
         </div>
         <div class="format-footer mono">
-          <span class="c-size">~${res.filesize_formatted}</span>
+          <span class="c-size">~${escapeHtml(res.filesize_formatted)}</span>
           <span class="c-tag">
             <span class="lbl-dev">[SELECT]</span>
             <span class="lbl-normal">Pilih</span>
@@ -679,20 +679,20 @@ function renderAnalysisResult(info) {
       card.innerHTML = `
         <div class="format-header mono">
           <span class="format-num dev-only">#0${idx + 1}</span>
-          <span class="format-res">${audio.label}</span>
+          <span class="format-res">${escapeHtml(audio.label)}</span>
         </div>
         <div class="format-code-body mono">
           <div class="format-row">
             <span class="c-key"><span class="lbl-dev">PROFILE:</span><span class="lbl-normal">Kualitas:</span></span>
-            <span class="c-val">${audio.badge}</span>
+            <span class="c-val">${escapeHtml(audio.badge)}</span>
           </div>
           <div class="format-row">
             <span class="c-key"><span class="lbl-dev">BITRATE:</span><span class="lbl-normal">Bitrate:</span></span>
-            <span class="c-val">${audio.quality} kbps</span>
+            <span class="c-val">${escapeHtml(audio.quality)} kbps</span>
           </div>
         </div>
         <div class="format-footer mono">
-          <span class="c-size">~${audio.filesize_formatted}</span>
+          <span class="c-size">~${escapeHtml(audio.filesize_formatted)}</span>
           <span class="c-tag">
             <span class="lbl-dev">[AUDIO]</span>
             <span class="lbl-normal">Audio</span>
@@ -1053,49 +1053,51 @@ function renderTasks() {
       progressFillBg = 'var(--accent-danger)';
     }
 
+    const safeId = escapeHtml(id);
+    const encFilepath = task.filepath ? encodeURIComponent(task.filepath).replace(/'/g, '%27') : '';
     let actionButtons = '';
     if (isDownloading) {
       actionButtons = `
-        <button class="btn-action-small mono" style="color:var(--syntax-constant, #fbbf24); border-color: rgba(251,191,36,0.3)" onclick="pauseTask('${id}')">
+        <button class="btn-action-small mono" style="color:var(--syntax-constant, #fbbf24); border-color: rgba(251,191,36,0.3)" onclick="pauseTask('${safeId}')">
           <span class="lbl-dev">PAUSE</span>
           <span class="lbl-normal">Jeda</span>
         </button>
-        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${id}')">
+        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${safeId}')">
           <span class="lbl-dev">ABORT</span>
           <span class="lbl-normal">Batal</span>
         </button>
       `;
     } else if (isPaused) {
       actionButtons = `
-        <button class="btn-action-small mono" style="color:var(--accent-contrast, #38bdf8); border-color: rgba(56,189,248,0.3)" onclick="resumeTask('${id}')">
+        <button class="btn-action-small mono" style="color:var(--accent-contrast, #38bdf8); border-color: rgba(56,189,248,0.3)" onclick="resumeTask('${safeId}')">
           <span class="lbl-dev">RESUME</span>
           <span class="lbl-normal">Lanjutkan</span>
         </button>
-        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${id}')">
+        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${safeId}')">
           <span class="lbl-dev">ABORT</span>
           <span class="lbl-normal">Batal</span>
         </button>
       `;
     } else if (isMuxing || isQueued) {
       actionButtons = `
-        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${id}')">
+        <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${safeId}')">
           <span class="lbl-dev">ABORT</span>
           <span class="lbl-normal">Batal</span>
         </button>
       `;
     } else if (isCompleted && task.filepath) {
       actionButtons = `
-        <button class="btn-action-small mono" onclick="openFile('${encodeURIComponent(task.filepath)}')">
+        <button class="btn-action-small mono" onclick="openFile('${encFilepath}')">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
           <span class="lbl-dev">PLAY</span>
           <span class="lbl-normal">Putar</span>
         </button>
-        <button class="btn-action-small mono" onclick="openFolder('${encodeURIComponent(task.filepath)}')">
+        <button class="btn-action-small mono" onclick="openFolder('${encFilepath}')">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
           <span class="lbl-dev">DIR</span>
           <span class="lbl-normal">Folder</span>
         </button>
-        <button class="btn-action-icon btn-action-delete" onclick="dismissTask('${id}')" title="Hapus dari antrean" aria-label="Tutup">
+        <button class="btn-action-icon btn-action-delete" onclick="dismissTask('${safeId}')" title="Hapus dari antrean" aria-label="Tutup">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -1104,7 +1106,7 @@ function renderTasks() {
       `;
     } else {
       actionButtons = `
-        <button class="btn-action-icon btn-action-delete" onclick="dismissTask('${id}')" title="Hapus" aria-label="Hapus">
+        <button class="btn-action-icon btn-action-delete" onclick="dismissTask('${safeId}')" title="Hapus" aria-label="Hapus">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -1113,28 +1115,38 @@ function renderTasks() {
       `;
     }
 
+    const safeTitle = escapeHtml(task.title || 'Media');
+    const safeRes = escapeHtml(task.resolution || 'MEDIA');
+    const safeFmt = escapeHtml((task.format || '').toUpperCase());
+    const safeSpeed = escapeHtml(task.speed || '0 KB/s');
+    const safeProg = Math.max(0, Math.min(100, Number(task.progress) || 0));
+    const safeDl = escapeHtml(task.downloaded || '0 MB');
+    const safeTot = escapeHtml(task.total || '0 MB');
+    const rawEtaText = task.error ? task.error : (task.eta ? ((task.eta.includes('YouTube') || task.eta.includes('FFmpeg') || task.eta.includes('antrean') || task.eta.includes('Dibatalkan') || task.eta.includes('Siap') || task.eta === '--') ? task.eta : 'ETA ' + task.eta) : '');
+    const safeEtaText = escapeHtml(rawEtaText);
+
     taskEl.innerHTML = `
       <div class="task-top mono">
         <div class="task-title-wrapper">
-          <span class="pid-badge">PID_${id.slice(-4).toUpperCase()}</span>
-          <span class="task-badge">[${task.resolution || 'MEDIA'} • ${(task.format || '').toUpperCase()}]</span>
-          <span class="task-title" title="${task.title}">${task.title}</span>
+          <span class="pid-badge">PID_${escapeHtml(id.slice(-4).toUpperCase())}</span>
+          <span class="task-badge">[${safeRes} • ${safeFmt}]</span>
+          <span class="task-title" title="${safeTitle}">${safeTitle}</span>
         </div>
         <div class="task-stats mono">
-          <span class="c-speed">${task.speed || '0 KB/s'}</span>
+          <span class="c-speed">${safeSpeed}</span>
           <span class="c-status" style="color: ${statusColor}">${statusText}</span>
         </div>
       </div>
       
       <div class="progress-bar-container">
-        <div class="progress-bar-fill" style="width: ${task.progress || 0}%; background: ${progressFillBg}"></div>
+        <div class="progress-bar-fill" style="width: ${safeProg}%; background: ${progressFillBg}"></div>
       </div>
 
       <div class="task-bottom mono">
         <div>
-          <span>${task.downloaded || '0 MB'} / ${task.total || '0 MB'}</span>
+          <span>${safeDl} / ${safeTot}</span>
           <span style="margin-left: 12px; color: ${task.error ? 'var(--accent-danger)' : 'var(--text-muted)'}">
-            ${task.error ? task.error : (task.eta ? ((task.eta.includes('YouTube') || task.eta.includes('FFmpeg') || task.eta.includes('antrean') || task.eta.includes('Dibatalkan') || task.eta.includes('Siap') || task.eta === '--') ? task.eta : 'ETA ' + task.eta) : '')}
+            ${safeEtaText}
           </span>
         </div>
         <div class="task-actions mono">
@@ -1360,46 +1372,54 @@ function renderHistory() {
     const durDisplay = item.duration && item.duration !== '--' ? ` • ${item.duration}` : '';
     const bitrateDisplay = item.bitrate ? ` • ${item.bitrate}` : '';
 
+    const safeThumb = escapeHtml(thumb);
+    const safeItemTitle = escapeHtml(item.title || 'Media');
+    const safeItemUrl = item.url ? escapeHtml(item.url) : '';
+    const encItemUrl = item.url ? encodeURIComponent(item.url).replace(/'/g, '%27') : '';
+    const encItemFilepath = item.filepath ? encodeURIComponent(item.filepath).replace(/'/g, '%27') : '';
+    const safeItemId = escapeHtml(item.id || '');
+    const safeMetaTag = escapeHtml(`${item.resolution || 'MEDIA'} • ${(item.format || '').toUpperCase()}${bitrateDisplay}${durDisplay}`);
+
     el.innerHTML = `
-      <img class="history-thumb" src="${thumb}" alt="" onerror="this.onerror=null;this.src='/static/thumb-placeholder.svg';">
+      <img class="history-thumb" src="${safeThumb}" alt="" onerror="this.onerror=null;this.src='/static/thumb-placeholder.svg';">
       <div class="history-details mono">
-        <div class="history-title" title="${item.title}">${item.title}</div>
+        <div class="history-title" title="${safeItemTitle}">${safeItemTitle}</div>
         ${item.url ? `
           <div class="history-url-row" style="margin: 3px 0;">
-            <a href="javascript:void(0)" onclick="redownloadFromHistory('${encodeURIComponent(item.url)}')" style="color: #38bdf8; font-size: 11px; text-decoration: underline; word-break: break-all;" title="Klik untuk mengunduh ulang tautan ini">
-              🔗 ${item.url}
+            <a href="javascript:void(0)" onclick="redownloadFromHistory('${encItemUrl}')" style="color: #38bdf8; font-size: 11px; text-decoration: underline; word-break: break-all;" title="Klik untuk mengunduh ulang tautan ini">
+              🔗 ${safeItemUrl}
             </a>
           </div>
         ` : ''}
         <div class="history-meta">
-          <span class="history-meta-tag">${item.resolution || 'MEDIA'} • ${(item.format || '').toUpperCase()}${bitrateDisplay}${durDisplay}</span>
+          <span class="history-meta-tag">${safeMetaTag}</span>
           <span><span class="lbl-dev">//</span><span class="lbl-normal">•</span></span>
-          <span class="c-num">${item.total || ''}</span>
+          <span class="c-num">${escapeHtml(item.total || '')}</span>
           <span><span class="lbl-dev">//</span><span class="lbl-normal">•</span></span>
-          <span>${dateDisplay}</span>
+          <span>${escapeHtml(dateDisplay)}</span>
         </div>
       </div>
       <div class="history-actions mono">
         ${item.url ? `
-          <button class="btn-action-small" onclick="redownloadFromHistory('${encodeURIComponent(item.url)}')" title="Unduh ulang tautan ini">
+          <button class="btn-action-small" onclick="redownloadFromHistory('${encItemUrl}')" title="Unduh ulang tautan ini">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
             <span class="lbl-dev">REDOWNLOAD</span>
             <span class="lbl-normal">Unduh Lagi</span>
           </button>
         ` : ''}
         ${item.filepath ? `
-          <button class="btn-action-small" onclick="openFile('${encodeURIComponent(item.filepath)}')">
+          <button class="btn-action-small" onclick="openFile('${encItemFilepath}')">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
             <span class="lbl-dev">PLAY</span>
             <span class="lbl-normal">Putar</span>
           </button>
-          <button class="btn-action-small" onclick="openFolder('${encodeURIComponent(item.filepath)}')">
+          <button class="btn-action-small" onclick="openFolder('${encItemFilepath}')">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
             <span class="lbl-dev">DIR</span>
             <span class="lbl-normal">Folder</span>
           </button>
         ` : ''}
-        <button class="btn-action-icon btn-action-delete" onclick="deleteHistory('${item.id}')" title="Hapus dari riwayat" aria-label="Hapus">
+        <button class="btn-action-icon btn-action-delete" onclick="deleteHistory('${safeItemId}')" title="Hapus dari riwayat" aria-label="Hapus">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -1415,11 +1435,14 @@ function renderHistory() {
 function redownloadFromHistory(encodedUrl) {
   const url = decodeURIComponent(encodedUrl);
   if (!url) return;
-  const urlInput = document.getElementById('urlInput');
+  const urlInput = document.getElementById('videoUrlInput') || document.getElementById('urlInput');
   if (urlInput) {
     urlInput.value = url;
+    urlInput.dispatchEvent(new Event('input'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (typeof handleAnalyze === 'function') {
+    if (typeof analyzeVideo === 'function') {
+      analyzeVideo();
+    } else if (typeof handleAnalyze === 'function') {
       handleAnalyze();
     }
   }

@@ -44,7 +44,8 @@ class FormatCardWidget(QFrame):
         # Body: FPS & Codec
         body = QHBoxLayout()
         fps = self.format_data.get("fps")
-        fps_str = f"{fps} FPS" if fps else "Audio"
+        is_photo = bool(self.format_data.get("is_photo") or self.format_data.get("format_id") == "source_photo")
+        fps_str = "Foto Asli" if is_photo else (f"{fps} FPS" if fps else "Audio")
         self.lbl_fps = QLabel(fps_str, self)
         self.lbl_fps.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.lbl_fps.setStyleSheet("color: #a1a1aa; font-family: 'JetBrains Mono', monospace; font-size: 10px; background: transparent;")
@@ -89,7 +90,8 @@ class FormatCardWidget(QFrame):
         size_tooltip = t("card_size_tooltip").format(size=size_str)
         self.lbl_size.setToolTip(size_tooltip)
         fps = self.format_data.get("fps")
-        fps_str = f"{fps} FPS" if fps else "Audio"
+        is_photo = bool(self.format_data.get("is_photo") or self.format_data.get("format_id") == "source_photo")
+        fps_str = "Foto Asli" if is_photo else (f"{fps} FPS" if fps else "Audio")
         self.lbl_fps.setText(fps_str)
         label_raw = self.format_data.get("label") or self.format_data.get("resolution") or self.format_data.get("name") or "Standard"
         clean_label = label_raw.replace(" / Source (File Size Asli)", " (Source)").replace(" (File Size Asli)", "")

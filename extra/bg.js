@@ -111,18 +111,34 @@ const showNotificationToast = (tabId, title, desc, tag = "INGEST_SENT", isErr = 
             transform: translateY(0);
             opacity: 1;
           `;
-          el.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:12px;">
-              <div style="display:flex;align-items:center;gap:6px;font-family:Consolas, 'JetBrains Mono', monospace;font-size:11px;font-weight:700;letter-spacing:0.5px;">
-                <span style="color:#38bdf8;">[STUDIO_DOWNLOAD]</span>
-                <span style="color:#52525b;">//</span>
-                <span style="color:${tagColor};">${tg}</span>
-              </div>
-              <span style="color:#71717a;font-family:Consolas, 'JetBrains Mono', monospace;font-size:10px;">SYS:200</span>
-            </div>
-            <div style="font-size:13px;font-weight:600;color:#f4f4f5;line-height:1.4;margin-bottom:4px;">${t}</div>
-            <div style="font-size:11.5px;color:#a1a1aa;line-height:1.4;word-break:break-word;">${d}</div>
-          `;
+          const headerRow = document.createElement("div");
+          headerRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:12px;";
+          const leftTag = document.createElement("div");
+          leftTag.style.cssText = "display:flex;align-items:center;gap:6px;font-family:Consolas, 'JetBrains Mono', monospace;font-size:11px;font-weight:700;letter-spacing:0.5px;";
+          const spApp = document.createElement("span");
+          spApp.style.color = "#38bdf8";
+          spApp.textContent = "[STUDIO_DOWNLOAD]";
+          const spSep = document.createElement("span");
+          spSep.style.color = "#52525b";
+          spSep.textContent = "//";
+          const spTag = document.createElement("span");
+          spTag.style.color = tagColor;
+          spTag.textContent = String(tg || "");
+          leftTag.append(spApp, spSep, spTag);
+          const spSys = document.createElement("span");
+          spSys.style.cssText = "color:#71717a;font-family:Consolas, 'JetBrains Mono', monospace;font-size:10px;";
+          spSys.textContent = "SYS:200";
+          headerRow.append(leftTag, spSys);
+
+          const titleEl = document.createElement("div");
+          titleEl.style.cssText = "font-size:13px;font-weight:600;color:#f4f4f5;line-height:1.4;margin-bottom:4px;";
+          titleEl.textContent = String(t || "");
+
+          const descEl = document.createElement("div");
+          descEl.style.cssText = "font-size:11.5px;color:#a1a1aa;line-height:1.4;word-break:break-word;";
+          descEl.textContent = String(d || "");
+
+          el.append(headerRow, titleEl, descEl);
           document.body.appendChild(el);
           setTimeout(() => {
             el.style.opacity = "0";
@@ -177,7 +193,11 @@ const syncStudioYouTubeCookies = async (tabId, isSilent = false) => {
       { url: "https://www.tiktok.com" },
       { url: "https://tiktok.com" },
       { domain: ".tiktok.com" },
-      { domain: "tiktok.com" }
+      { domain: "tiktok.com" },
+      { url: "https://www.instagram.com" },
+      { url: "https://instagram.com" },
+      { domain: ".instagram.com" },
+      { domain: "instagram.com" }
     ];
 
     const fetchTasks = [];
@@ -253,7 +273,7 @@ const syncStudioYouTubeCookies = async (tabId, isSilent = false) => {
       } catch(bErr) {}
 
       if (!isSilent && tabId) {
-        showNotificationToast(tabId, "Cookies Media Berhasil Dipasang", `${allCookies.length} cookies (YouTube/TikTok) berhasil disinkronkan otomatis ke Studio Download.`, "COOKIE_SYNC", false);
+        showNotificationToast(tabId, "Cookies Media Berhasil Dipasang", `${allCookies.length} cookies (YouTube/TikTok/Instagram) berhasil disinkronkan otomatis ke Studio Download.`, "COOKIE_SYNC", false);
       }
       return true;
     } else {
@@ -274,7 +294,7 @@ try {
   R.contextMenus?.removeAll(() => {
     R.contextMenus?.create({
       id: "sync_yt_cookies",
-      title: "Sinkronkan Cookies YouTube & TikTok ke Studio Download",
+      title: "Sinkronkan Cookies Media (YouTube, TikTok, Instagram) ke Studio Download",
       contexts: ["action", "page"]
     }, () => { if (R.runtime.lastError) {} });
   });
@@ -308,7 +328,8 @@ const _e = async (tab) => {
 
   const isYouTube = targetUrl && (targetUrl.includes("youtube.com") || targetUrl.includes("youtu.be"));
   const isTikTok = targetUrl && (targetUrl.includes("tiktok.com") || targetUrl.includes("douyin.com"));
-  if (isYouTube || isTikTok) {
+  const isInstagram = targetUrl && (targetUrl.includes("instagram.com"));
+  if (isYouTube || isTikTok || isInstagram) {
     await syncStudioYouTubeCookies(activeTab.id, false);
     return;
   }

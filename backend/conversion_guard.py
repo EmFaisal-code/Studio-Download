@@ -191,8 +191,9 @@ def trigger_resume_for_task(task_id: str, is_manual: bool = False) -> tuple[bool
         free_bytes = get_path_disk_free(target_dir)
         drive = record["drive"]
 
-    # Minimum threshold: must cover remaining bytes plus minimum safety headroom
-    needed_threshold = required_bytes + MIN_SYSTEM_HEADROOM_BYTES
+    # Minimum threshold: required_bytes already includes safety headroom from callers;
+    # enforce a floor of MIN_SYSTEM_HEADROOM_BYTES without double-adding it.
+    needed_threshold = max(int(required_bytes or 0), MIN_SYSTEM_HEADROOM_BYTES)
 
     if free_bytes >= needed_threshold:
         with _guard_lock:

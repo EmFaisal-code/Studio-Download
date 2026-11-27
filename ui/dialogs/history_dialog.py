@@ -273,10 +273,13 @@ class HistoryDialog(QDialog):
         btn.setText("[COPIED!]")
         btn.setStyleSheet("padding: 1px 6px; font-size: 9.5px; color: #34d399; border-color: #34d399;")
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(1500, lambda: [
-            btn.setText("[COPY]"),
-            btn.setStyleSheet("padding: 1px 6px; font-size: 9.5px; color: #a1a1aa;")
-        ])
+        def _reset_btn():
+            try:
+                btn.setText("[COPY]")
+                btn.setStyleSheet("padding: 1px 6px; font-size: 9.5px; color: #a1a1aa;")
+            except RuntimeError:
+                pass
+        QTimer.singleShot(1500, btn, _reset_btn)
 
     def _open_file(self, path: str):
         try:
@@ -289,7 +292,7 @@ class HistoryDialog(QDialog):
         try:
             folder = os.path.dirname(path) if os.path.isfile(path) else path
             if os.path.exists(folder):
-                subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+                subprocess.Popen(["explorer.exe", f"/select,{os.path.normpath(path)}"])
             else:
                 os.startfile(folder)
         except Exception:

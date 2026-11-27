@@ -544,7 +544,7 @@ class TaskItemWidget(QFrame):
         try:
             folder = os.path.dirname(path) if os.path.isfile(path) else path
             if os.path.exists(folder):
-                subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+                subprocess.Popen(["explorer.exe", f"/select,{os.path.normpath(path)}"])
             else:
                 os.startfile(folder)
         except Exception:

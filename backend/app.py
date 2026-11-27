@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import asyncio
@@ -6,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
@@ -18,19 +19,106 @@ import platform
 from datetime import datetime
 
 from backend.config import get_settings, save_settings, get_app_dir, get_bundle_dir, get_users_registry, save_user_to_registry
-from backend.parser import parse_url
+from backend.parser import parse_url, validate_external_url
 from backend.history import get_history, delete_history_entry, clear_all_history
 from backend.downloader import download_manager, subscribe_progress, unsubscribe_progress, active_tasks
 from backend.telemetry import sync_user_to_cloud
 
 app = FastAPI(title="Studio Download API")
 
+_ALLOWED_ORIGIN_RE = re.compile(
+    r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|chrome-extension://[a-z]{32}|moz-extension://[0-9a-f-]+)$",
+    re.IGNORECASE,
+)
+_EXTENSION_ORIGIN_RE = re.compile(
+    r"^(chrome-extension://[a-z]{32}|moz-extension://[0-9a-f-]+)$",
+    re.IGNORECASE,
+)
+_ALLOWED_HOST_RE = re.compile(
+    r"^(127\.0\.0\.1|localhost|\[::1\]|testserver)(:\d+)?$",
+    re.IGNORECASE,
+)
+_BLOCKED_EXEC_EXTS = {
+    ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
+    ".msi", ".msp", ".scr", ".com", ".pif", ".hta", ".lnk", ".reg",
+    ".dll", ".cpl", ".jar", ".py", ".pyw", ".sh", ".wsf", ".wsh",
+}
+
+
+def _is_origin_allowed(origin: str | None) -> bool:
+    if not origin:
+        return True
+    return bool(_ALLOWED_ORIGIN_RE.match(origin.strip()))
+
+
+def _is_unc_path(path_str: str) -> bool:
+    if not path_str:
+        return False
+    s = path_str.strip()
+    return s.startswith("\\\\") or s.startswith("//")
+
+
+def _is_blocked_system_dir(path_obj: Path) -> bool:
+    try:
+        resolved = str(path_obj.resolve()).lower()
+    except Exception:
+        resolved = str(path_obj).lower()
+    blocked_markers = [
+        r"\start menu\programs\startup",
+        r"\windows\system32",
+        r"\windows\syswow64",
+    ]
+    if any(m in resolved for m in blocked_markers):
+        return True
+    for env_var in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)"):
+        val = os.environ.get(env_var)
+        if val and resolved.startswith(str(Path(val).resolve()).lower()):
+            return True
+    return False
+
+
+def _is_path_within(target: Path, allowed_roots: list[Path]) -> bool:
+    try:
+        res_target = target.resolve()
+    except Exception:
+        return False
+    for root in allowed_roots:
+        try:
+            if res_target.is_relative_to(root.resolve()):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+@app.middleware("http")
+async def enforce_local_origin_guard(request: Request, call_next):
+    # 1. Prevent DNS rebinding via Host header check
+    host_hdr = (request.headers.get("host") or "").strip()
+    if host_hdr and not _ALLOWED_HOST_RE.match(host_hdr):
+        return JSONResponse(status_code=403, content={"detail": "Forbidden Host header."})
+
+    # 2. Enforce strict Origin and Sec-Fetch-Site boundaries on API routes
+    if request.url.path.startswith("/api/"):
+        origin = (request.headers.get("origin") or "").strip()
+        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        is_ext_origin = bool(origin and _EXTENSION_ORIGIN_RE.match(origin))
+
+        if origin and not _is_origin_allowed(origin):
+            return JSONResponse(status_code=403, content={"detail": "Cross-origin API access denied."})
+
+        if sec_fetch_site == "cross-site" and not is_ext_origin:
+            return JSONResponse(status_code=403, content={"detail": "Cross-site API request blocked."})
+
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|chrome-extension://[a-z]{32}|moz-extension://[0-9a-f-]+)$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Studio-Extension", "X-Studio-Token"],
 )
 
 BASE_DIR = get_app_dir()
@@ -129,6 +217,11 @@ class RemoteStreamRequest(BaseModel):
 
 @app.post("/api/remote_stream")
 async def api_remote_stream(req: RemoteStreamRequest):
+    try:
+        safe_url = validate_external_url(req.url)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    req.url = safe_url
     # Bring the desktop software window to front if running on Windows
     import ctypes
     try:
@@ -204,6 +297,22 @@ async def api_download(req: DownloadRequest):
     if not req.url or not req.url.strip():
         raise HTTPException(status_code=400, detail="URL tidak boleh kosong.")
     try:
+        clean_url = validate_external_url(req.url.strip())
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+    # Enforce safe custom_dir boundary (no UNC, no system/Startup dirs, must reside within download_dir)
+    if req.custom_dir:
+        raw_cdir = req.custom_dir.strip()
+        if _is_unc_path(raw_cdir):
+            raise HTTPException(status_code=403, detail="Path jaringan UNC tidak diizinkan.")
+        cdir_path = Path(raw_cdir)
+        settings = get_settings()
+        base_dl_dir = Path(settings.get("download_dir") or (Path.home() / "Downloads" / "StudioDownload"))
+        if _is_blocked_system_dir(cdir_path) or not _is_path_within(cdir_path, [base_dl_dir]):
+            raise HTTPException(status_code=403, detail="Direktori tujuan custom_dir harus berada di dalam Download Directory.")
+
+    try:
         options = req.model_dump()
         if req.clips and len(req.clips) > 0:
             task_ids = []
@@ -215,11 +324,11 @@ async def api_download(req: DownloadRequest):
                 clip_opts["section_end"] = c.get("end")
                 if c.get("title"):
                     clip_opts["title"] = c["title"]
-                tid = download_manager.start_download(req.url.strip(), clip_opts)
+                tid = download_manager.start_download(clean_url, clip_opts)
                 task_ids.append(tid)
             return {"status": "started", "task_ids": task_ids, "task_id": task_ids[0]}
         else:
-            task_id = download_manager.start_download(req.url.strip(), options)
+            task_id = download_manager.start_download(clean_url, options)
             return {"status": "started", "task_id": task_id}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -278,6 +387,15 @@ async def api_get_settings():
 @app.post("/api/settings")
 async def api_update_settings(req: SettingsRequest):
     new_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "download_dir" in new_data:
+        dd = str(new_data["download_dir"]).strip()
+        if _is_unc_path(dd) or _is_blocked_system_dir(Path(dd)):
+            raise HTTPException(status_code=403, detail="Download Directory tidak boleh mengarah ke folder sistem atau jaringan UNC.")
+    if "cookie_file" in new_data and new_data["cookie_file"]:
+        cf = str(new_data["cookie_file"]).strip()
+        cf_path = Path(cf)
+        if _is_unc_path(cf) or cf_path.suffix.lower() != ".txt" or not _is_path_within(cf_path, [BASE_DIR, Path.home()]):
+            raise HTTPException(status_code=403, detail="Path cookie_file harus berupa file .txt lokal yang valid.")
     updated = save_settings(new_data)
     return updated
 
@@ -344,33 +462,77 @@ async def api_cookies_delete():
 
 @app.post("/api/open-folder")
 async def api_open_folder(req: PathActionRequest):
+    settings = get_settings()
+    d_dir = Path(settings.get("download_dir") or (Path.home() / "Downloads" / "StudioDownload"))
+    allowed_roots = [d_dir, BASE_DIR, resolve_extension_dir()]
     try:
-        if req.filepath and os.path.exists(req.filepath):
-            # Select file in Windows Explorer
-            norm_path = os.path.normpath(req.filepath)
-            subprocess.Popen(f'explorer /select,"{norm_path}"')
-            return {"status": "ok"}
-        elif req.directory and os.path.exists(req.directory):
-            norm_path = os.path.normpath(req.directory)
-            subprocess.Popen(f'explorer "{norm_path}"')
-            return {"status": "ok"}
-        else:
-            settings = get_settings()
-            d_dir = settings.get("download_dir")
-            if os.path.exists(d_dir):
-                subprocess.Popen(f'explorer "{os.path.normpath(d_dir)}"')
+        if req.filepath:
+            if _is_unc_path(req.filepath):
+                raise HTTPException(status_code=403, detail="Path UNC tidak diizinkan.")
+            target = Path(req.filepath)
+            if not _is_path_within(target, allowed_roots):
+                raise HTTPException(status_code=403, detail="Akses folder di luar direktori yang diizinkan ditolak.")
+            if target.exists():
+                norm_path = os.path.normpath(str(target.resolve()))
+                subprocess.Popen(["explorer.exe", f"/select,{norm_path}"])
                 return {"status": "ok"}
-            raise HTTPException(status_code=404, detail="File atau folder tidak ditemukan.")
+        if req.directory:
+            if _is_unc_path(req.directory):
+                raise HTTPException(status_code=403, detail="Path UNC tidak diizinkan.")
+            target = Path(req.directory)
+            if not _is_path_within(target, allowed_roots):
+                raise HTTPException(status_code=403, detail="Akses folder di luar direktori yang diizinkan ditolak.")
+            if target.exists() and target.is_dir():
+                norm_path = os.path.normpath(str(target.resolve()))
+                subprocess.Popen(["explorer.exe", norm_path])
+                return {"status": "ok"}
+        if d_dir.exists():
+            subprocess.Popen(["explorer.exe", os.path.normpath(str(d_dir.resolve()))])
+            return {"status": "ok"}
+        raise HTTPException(status_code=404, detail="File atau folder tidak ditemukan.")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/open-file")
 async def api_open_file(req: PathActionRequest):
+    if not req.filepath:
+        raise HTTPException(status_code=400, detail="Path file wajib diisi.")
+    if _is_unc_path(req.filepath):
+        raise HTTPException(status_code=403, detail="Path jaringan UNC tidak diizinkan.")
+
+    target = Path(req.filepath)
+    if target.suffix.lower() in _BLOCKED_EXEC_EXTS:
+        raise HTTPException(status_code=403, detail="Eksekusi file program atau skrip tidak diizinkan.")
+
+    settings = get_settings()
+    d_dir = Path(settings.get("download_dir") or (Path.home() / "Downloads" / "StudioDownload"))
+    history_paths = set()
     try:
-        if req.filepath and os.path.exists(req.filepath):
-            os.startfile(os.path.normpath(req.filepath))
-            return {"status": "ok"}
+        for h in get_history():
+            fp = h.get("filepath")
+            if fp:
+                history_paths.add(str(Path(fp).resolve()).lower())
+    except Exception:
+        pass
+
+    try:
+        resolved_target = target.resolve()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Path file tidak valid.")
+
+    in_dl_dir = _is_path_within(resolved_target, [d_dir])
+    in_history = str(resolved_target).lower() in history_paths
+    if not (in_dl_dir or in_history):
+        raise HTTPException(status_code=403, detail="Hanya file hasil unduhan di dalam Download Directory yang dapat dibuka.")
+
+    if not resolved_target.exists() or not resolved_target.is_file():
         raise HTTPException(status_code=404, detail="File tidak ditemukan di disk.")
+
+    try:
+        os.startfile(os.path.normpath(str(resolved_target)))
+        return {"status": "ok"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -413,9 +575,9 @@ async def api_extension_open():
     ext_dir = resolve_extension_dir()
     if not ext_dir.exists():
         raise HTTPException(status_code=404, detail=f"Folder ekstensi tidak ditemukan: {ext_dir}")
-    norm_path = os.path.normpath(str(ext_dir))
+    norm_path = os.path.normpath(str(ext_dir.resolve()))
     try:
-        subprocess.Popen(f'explorer "{norm_path}"')
+        subprocess.Popen(["explorer.exe", norm_path])
         return {"status": "ok", "path": norm_path}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -521,6 +683,10 @@ async def api_check_update():
 
 @app.websocket("/ws/progress")
 async def websocket_endpoint(websocket: WebSocket):
+    origin = (websocket.headers.get("origin") or "").strip()
+    if origin and not _is_origin_allowed(origin):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     ws_clients.add(websocket)
     try:

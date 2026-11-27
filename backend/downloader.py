@@ -458,7 +458,7 @@ class DownloadManager:
             "thumbnail": options.get("thumbnail", ""),
             "mode": options.get("mode", "video"),
             "format": options.get("format", "mp4"),
-            "resolution": f"{options.get('height')}p" if options.get("height") else "Audio",
+            "resolution": "Photo" if options.get("is_photo") else (f"{options.get('height')}p" if options.get("height") else "Audio"),
             "status": "starting",
             "progress": 0,
             "speed": "0 KB/s",
@@ -820,6 +820,17 @@ class DownloadManager:
                     except Exception:
                         pass
 
+            # Dedicated direct download for static photo posts / Instagram image slides
+            is_photo = (
+                options.get("is_photo") or
+                str(options.get("format", "")).lower() in ("jpg", "jpeg", "png", "webp") or
+                options.get("format_id") in ("source_photo", "photo") or
+                options.get("duration") == "Foto"
+            )
+            if is_photo:
+                self._download_direct_photo(task_id, url, options, out_dir, temp_dir, cancel_ev)
+                return
+
             # Immediate status broadcast
             task["status"] = "starting"
             task["eta"] = "Menghubungkan ke YouTube..."
@@ -935,6 +946,10 @@ class DownloadManager:
                 'fragment_retries': 10,
                 'file_access_retries': 5,
             }
+
+            if options.get("playlist_items"):
+                ydl_opts['noplaylist'] = False
+                ydl_opts['playlist_items'] = str(options["playlist_items"])
 
             if ydl_opts_ranges:
                 ydl_opts['download_ranges'] = ydl_opts_ranges
@@ -1227,8 +1242,9 @@ class DownloadManager:
                 task["eta"] = "Menyiapkan Transcode ProRes 422 (0.0%)..."
                 broadcast_progress(task_id, task)
                 prores_file = os.path.join(temp_dir, f"prores_master.mov")
+                ffmpeg_bin = shutil.which("ffmpeg") or (str(get_bundle_dir() / "ffmpeg.exe") if (get_bundle_dir() / "ffmpeg.exe").exists() else "ffmpeg")
                 cmd = [
-                    "ffmpeg", "-y",
+                    ffmpeg_bin, "-y",
                     "-nostats",
                     "-progress", "pipe:1",
                     "-i", source_file,
@@ -1252,6 +1268,18 @@ class DownloadManager:
                     "pid": proc.pid,
                     "output_file": prores_file
                 })
+
+                import queue
+                stdout_q = queue.Queue()
+                def _pump_stdout():
+                    try:
+                        for raw_l in proc.stdout:
+                            stdout_q.put(raw_l)
+                    except Exception:
+                        pass
+                    finally:
+                        stdout_q.put(None)
+                threading.Thread(target=_pump_stdout, daemon=True).start()
 
                 try:
                     cur_sec = 0.0
@@ -1362,8 +1390,13 @@ class DownloadManager:
                                 task["eta"] = f"Ruang disk mencukupi. Melanjutkan Transcode ProRes ({pct:.1f}%)..."
                                 broadcast_progress(task_id, task)
 
-                        line = proc.stdout.readline()
-                        if not line and proc.poll() is not None:
+                        try:
+                            line = stdout_q.get(timeout=0.25)
+                        except queue.Empty:
+                            if proc.poll() is not None:
+                                break
+                            continue
+                        if line is None:
                             break
                         if not line:
                             continue
@@ -1415,7 +1448,7 @@ class DownloadManager:
 
                     proc.wait()
                     unregister_low_disk_paused_conversion(task_id)
-                    if proc.returncode == 0 and os.path.exists(prores_file):
+                    if proc.returncode == 0 and os.path.exists(prores_file) and os.path.getsize(prores_file) > 0:
                         try:
                             os.remove(source_file)
                         except Exception:
@@ -1426,6 +1459,9 @@ class DownloadManager:
                             "output_file": prores_file,
                             "final_size": format_bytes_human(os.path.getsize(prores_file))
                         })
+                    else:
+                        log_conversion_audit(task_id, "CONVERSION_FAILED", f"FFmpeg ProRes 422 failed with exit code {proc.returncode}")
+                        raise RuntimeError(f"Transcode ProRes 422 gagal (FFmpeg exit code {proc.returncode}). Pastikan ruang disk mencukupi dan FFmpeg tersedia.")
                 finally:
                     unregister_low_disk_paused_conversion(task_id)
                     active_subprocesses.pop(task_id, None)
@@ -1794,6 +1830,128 @@ class DownloadManager:
             "filesize_bytes": actual_size,
             "duration": dur_str,
             "duration_seconds": dur_sec,
+            "updated_at": now_str
+        })
+        broadcast_progress(task_id, task)
+
+    def _download_direct_photo(self, task_id: str, url: str, options: dict, out_dir: str, temp_dir: str, cancel_ev: threading.Event):
+        """Downloads high-resolution photos (e.g. Instagram Photo posts & carousels) directly via HTTPS."""
+        task = active_tasks.get(task_id)
+        if not task:
+            return
+
+        os.makedirs(temp_dir, exist_ok=True)
+        task["status"] = "downloading"
+        task["progress"] = 10.0
+        task["speed"] = "Mengunduh..."
+        task["eta"] = "Menyimpan foto kualitas asli..."
+        broadcast_progress(task_id, task)
+
+        img_url = options.get("direct_url")
+        if not img_url:
+            # Resolve via parse_url if direct_url wasn't pre-supplied
+            from backend.parser import parse_url
+            parsed = parse_url(url)
+            resolutions = parsed.get("resolutions") or []
+            if resolutions:
+                img_url = resolutions[0].get("direct_url") or parsed.get("thumbnail")
+            else:
+                img_url = parsed.get("thumbnail")
+
+        if not img_url:
+            raise RuntimeError("URL gambar resolusi asli tidak ditemukan.")
+
+        raw_title = options.get("title") or task.get("title") or "Instagram_Photo"
+        clean_title = clean_filename(raw_title)
+        ext = str(options.get("format") or "jpg").lower()
+        if ext not in ("jpg", "jpeg", "png", "webp"):
+            ext = "jpg"
+
+        temp_file = os.path.join(temp_dir, f"photo_raw.{ext}")
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            "Referer": "https://www.instagram.com/"
+        }
+
+        downloaded = 0
+        try:
+            from curl_cffi import requests as cf_requests
+            resp = cf_requests.get(img_url, headers=headers, impersonate="chrome", stream=True, timeout=25)
+            resp.raise_for_status()
+            total_sz = int(resp.headers.get("content-length") or 0)
+            with open(temp_file, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if cancel_ev and cancel_ev.is_set():
+                        raise DownloadCancelledException("Unduhan foto dibatalkan oleh pengguna.")
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    if total_sz > 0:
+                        pct = min(98.0, (downloaded / total_sz) * 100.0)
+                        task["progress"] = round(pct, 1)
+                        task["downloaded"] = format_bytes(downloaded)
+                        task["total"] = format_bytes(total_sz)
+                        broadcast_progress(task_id, task)
+        except DownloadCancelledException:
+            raise
+        except Exception:
+            import urllib.request
+            req = urllib.request.Request(img_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=25) as r:
+                total_sz = int(r.headers.get("Content-Length") or 0)
+                with open(temp_file, "wb") as f:
+                    while True:
+                        if cancel_ev and cancel_ev.is_set():
+                            raise DownloadCancelledException("Unduhan foto dibatalkan oleh pengguna.")
+                        chunk = r.read(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        if total_sz > 0:
+                            pct = min(98.0, (downloaded / total_sz) * 100.0)
+                            task["progress"] = round(pct, 1)
+                            task["downloaded"] = format_bytes(downloaded)
+                            task["total"] = format_bytes(total_sz)
+                            broadcast_progress(task_id, task)
+
+        if not os.path.exists(temp_file) or os.path.getsize(temp_file) == 0:
+            raise RuntimeError("File foto yang diunduh kosong atau gagal disimpan.")
+
+        final_dest = get_unique_filepath(out_dir, clean_title, ext)
+        shutil.move(temp_file, final_dest)
+
+        actual_size = os.path.getsize(final_dest)
+        actual_size_str = format_bytes(actual_size)
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        task["status"] = "completed"
+        task["progress"] = 100.0
+        task["speed"] = "Selesai"
+        task["eta"] = "Foto Tersimpan (Kualitas Asli)"
+        task["filepath"] = final_dest
+        task["title"] = clean_title
+        task["format"] = ext.upper()
+        task["resolution"] = "Photo"
+        task["total"] = actual_size_str
+        task["downloaded"] = actual_size_str
+        task["filesize_bytes"] = actual_size
+        task["duration"] = "Foto"
+        task["duration_seconds"] = 0
+        task["bitrate"] = "Original JPEG"
+        task["updated_at"] = now_str
+
+        update_history_entry(task_id, {
+            "status": "completed",
+            "filepath": final_dest,
+            "title": task["title"],
+            "thumbnail": task.get("thumbnail", ""),
+            "total": actual_size_str,
+            "filesize_bytes": actual_size,
+            "duration": "Foto",
+            "duration_seconds": 0,
+            "bitrate": "Original JPEG",
             "updated_at": now_str
         })
         broadcast_progress(task_id, task)

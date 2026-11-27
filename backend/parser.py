@@ -3,6 +3,58 @@ import re
 import yt_dlp
 from backend.config import get_ydl_cookie_opts
 
+
+def _apply_instagram_extractor_patch():
+    """Patches yt-dlp InstagramIE._extract_product_media so photo posts/carousels expose a source_photo format instead of failing with No video formats found."""
+    try:
+        import yt_dlp.extractor.instagram as ig_mod
+        orig_extract = ig_mod.InstagramIE._extract_product_media
+        if getattr(orig_extract, "_is_photo_patched", False):
+            return
+
+        def patched_extract_product_media(self, product_media, *args, **kwargs):
+            info = orig_extract(self, product_media, *args, **kwargs)
+            if isinstance(info, dict) and not info.get("formats"):
+                img_vers = (product_media.get("image_versions2") or {}).get("candidates") or []
+                thumbs = info.get("thumbnails") or []
+                photo_url = None
+                w, h = 1080, 1080
+
+                if img_vers:
+                    best = max(img_vers, key=lambda c: (c.get("width") or 0) * (c.get("height") or 0))
+                    photo_url = best.get("url")
+                    w = best.get("width") or 1080
+                    h = best.get("height") or 1080
+                elif thumbs:
+                    best_th = max(thumbs, key=lambda t: (t.get("width") or 0) * (t.get("height") or 0))
+                    photo_url = best_th.get("url")
+                    w = best_th.get("width") or 1080
+                    h = best_th.get("height") or 1080
+
+                if photo_url:
+                    info["formats"] = [{
+                        "url": photo_url,
+                        "ext": "jpg",
+                        "format_id": "source_photo",
+                        "format_note": f"Foto Kualitas Asli ({w}x{h} JPG)",
+                        "width": w,
+                        "height": h,
+                        "vcodec": "none",
+                        "acodec": "none",
+                        "filesize": 0,
+                        "protocol": "https",
+                    }]
+                    info["is_photo"] = True
+            return info
+
+        patched_extract_product_media._is_photo_patched = True
+        ig_mod.InstagramIE._extract_product_media = patched_extract_product_media
+    except Exception as e:
+        print(f"[!] Warning: Failed to patch InstagramIE: {e}")
+
+
+_apply_instagram_extractor_patch()
+
 def format_duration(seconds):
     if not seconds:
         return "00:00"
@@ -140,6 +192,30 @@ def normalize_youtube_url(url: str) -> str:
 
 def is_tiktok_url(url: str) -> bool:
     return bool(re.search(r'(?:tiktok\.com|vt\.tiktok\.com|vm\.tiktok\.com)', url, re.IGNORECASE))
+
+def is_instagram_url(url: str) -> bool:
+    if not url or not isinstance(url, str):
+        return False
+    return bool(re.search(r'(?:instagram\.com|instagr\.am)', url, re.IGNORECASE))
+
+def normalize_instagram_url(url: str) -> str:
+    """Strips Instagram tracking params (?igsh=, ?utm_source=) while preserving ?img_index=."""
+    if not url:
+        return ""
+    clean = url.strip()
+    try:
+        from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+        parsed = urlparse(clean)
+        if any(h in parsed.netloc.lower() for h in ("instagram.com", "instagr.am")):
+            qs = parse_qs(parsed.query)
+            filtered_qs = {}
+            if "img_index" in qs and qs["img_index"]:
+                filtered_qs["img_index"] = qs["img_index"][0]
+            new_query = urlencode(filtered_qs)
+            return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_query, parsed.fragment))
+    except Exception:
+        pass
+    return clean
 
 def resolve_tiktok_url(url: str) -> str:
     """Resolve shortened TikTok links like vt.tiktok.com or vm.tiktok.com to canonical URL."""
@@ -324,10 +400,77 @@ def is_stream_url(url: str) -> bool:
     clean = url.split('?')[0].lower()
     return clean.endswith(('.m3u8', '.mpd', '.ts', '.mp4')) or any(k in url.lower() for k in ('/hls/', '.m3u8', '/manifest/'))
 
+
+def validate_external_url(url: str) -> str:
+    """Validates that a URL uses http/https and does not target loopback, link-local, or private/LAN IPs (SSRF guard)."""
+    import os
+    import socket
+    import ipaddress
+    from urllib.parse import urlparse
+
+    if not url or not isinstance(url, str):
+        raise ValueError("URL tidak boleh kosong.")
+
+    clean = url.strip()
+    parsed = urlparse(clean)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("URL_BLOCKED: Hanya protokol http:// dan https:// yang diizinkan.")
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("URL_BLOCKED: Hostname URL tidak valid.")
+
+    if os.environ.get("STUDIO_ALLOW_LOCAL_TEST_URLS") == "1":
+        return clean
+
+    blocked_hosts = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
+    if host in blocked_hosts or host.endswith((".local", ".localhost", ".internal")):
+        raise ValueError("URL_BLOCKED: Akses ke alamat jaringan lokal/internal tidak diizinkan.")
+
+    def _check_ip(ip_str: str):
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError("URL_BLOCKED: Akses ke alamat IP lokal/privat/metadata tidak diizinkan.")
+
+    # Direct IP literal check
+    try:
+        _check_ip(host)
+    except ValueError as ve:
+        if "URL_BLOCKED" in str(ve):
+            raise
+        # Not an IP literal; resolve DNS and check returned IPs
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+            for info in infos:
+                sockaddr = info[4]
+                if sockaddr and sockaddr[0]:
+                    _check_ip(sockaddr[0])
+        except ValueError as ip_err:
+            if "URL_BLOCKED" in str(ip_err):
+                raise
+        except Exception:
+            # DNS may fail offline or behind proxy; allow normal downstream error handling
+            pass
+
+    return clean
+
+
 def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
+    url = validate_external_url(url)
     url = normalize_youtube_url(url)
     is_yt = is_youtube_url(url)
     is_tt = is_tiktok_url(url)
+    is_ig = is_instagram_url(url)
+    if is_ig:
+        url = normalize_instagram_url(url)
     is_stream = is_stream_url(url)
 
     # 1. Fast TikTok extraction via TikWM (No Watermark & Direct HD Original)
@@ -483,10 +626,12 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
-        'noplaylist': True,
+        'noplaylist': False if is_ig else True,
         'extract_flat': 'in_playlist',
         'skip_download': True,
     }
+    if is_ig:
+        ydl_opts['format'] = 'bv*+ba/b/source_photo'
     # Integrate cookie & JS runtime options
     ydl_opts.update(get_ydl_cookie_opts())
 
@@ -535,6 +680,10 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                     raise ValueError("Video ini bersifat privat (Private Video). Diperlukan login akun yang memiliki izin akses.")
                 if "video unavailable" in err_low or "is unavailable" in err_low:
                     raise ValueError("Video tidak tersedia atau telah dihapus oleh pemiliknya.")
+                if "no video formats found" in err_low or "there is no video in this post" in err_low:
+                    raise ValueError("Postingan Instagram ini hanya berisi foto/gambar atau media yang tidak didukung format video.")
+                if is_ig and any(k in err_low for k in ("login required", "checkpoint_required", "redirected to login", "empty media response", "only available for registered users", "rate-limit")):
+                    raise ValueError("INSTAGRAM_LOGIN_REQUIRED: Instagram membatasi akses postingan ini tanpa login. Buka Instagram di Chrome Anda lalu klik ikon ekstensi Studio Download untuk menyinkronkan cookies secara otomatis.")
                 raise ValueError(f"Gagal menganalisis link: {clean_err}")
 
     if not info:
@@ -619,31 +768,166 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
             }
         raise ValueError("Tidak dapat mengambil informasi dari link tersebut.")
 
-    # Check if it's a playlist
+    # Check if it's a playlist / Instagram carousel
     if 'entries' in info:
-        entries = []
-        for entry in info.get('entries', []):
-            if not entry:
-                continue
-            entries.append({
-                "id": entry.get("id"),
-                "title": entry.get("title", "Unknown Title"),
-                "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry.get('id')}",
-                "duration": format_duration(entry.get("duration")),
-                "thumbnail": entry.get("thumbnail") or (entry.get("thumbnails")[-1].get("url") if entry.get("thumbnails") else ""),
-                "uploader": entry.get("uploader", "Unknown Channel")
-            })
-        return {
-            "type": "playlist",
-            "id": info.get("id"),
-            "title": info.get("title", "YouTube Playlist"),
-            "uploader": info.get("uploader", "Various"),
-            "video_count": len(entries),
-            "videos": entries
-        }
+        entries_raw = [e for e in (info.get('entries') or []) if e]
+        if is_ig:
+            if len(entries_raw) == 1:
+                info = entries_raw[0]
+            elif len(entries_raw) > 1:
+                from urllib.parse import urlparse, parse_qs, urlunparse
+                parsed_u = urlparse(url)
+                qs_u = parse_qs(parsed_u.query)
+                target_img_idx = None
+                try:
+                    if "img_index" in qs_u and qs_u["img_index"]:
+                        target_img_idx = int(qs_u["img_index"][0])
+                except Exception:
+                    target_img_idx = None
+
+                clean_base_url = urlunparse((parsed_u.scheme, parsed_u.netloc, parsed_u.path, '', '', ''))
+                parent_title = clean_stream_title(info.get("title") or info.get("description") or "Instagram Post")
+                parent_uploader = info.get("uploader") or info.get("channel") or "Instagram User"
+
+                entries = []
+                target_slide_id = None
+                for idx, entry in enumerate(entries_raw):
+                    entry_fmts = entry.get("formats") or []
+                    is_photo_slide = bool(entry.get("is_photo")) or (
+                        bool(entry_fmts) and all(
+                            f.get("format_id") == "source_photo" or (f.get("vcodec") == "none" and f.get("ext") in ("jpg", "jpeg", "png", "webp"))
+                            for f in entry_fmts
+                        )
+                    )
+                    slide_thumbs = entry.get("thumbnails") or []
+                    slide_thumb = entry.get("thumbnail") or (slide_thumbs[-1].get("url") if slide_thumbs else "")
+                    direct_photo_url = (entry_fmts[0].get("url") if is_photo_slide and entry_fmts else None) or slide_thumb
+                    slide_id = str(entry.get("id") or f"slide_{idx + 1}")
+                    if entry.get("id") and entries and any(e["id"] == slide_id for e in entries):
+                        slide_id = f"{slide_id}_{idx + 1}"
+                    dur_sec = entry.get("duration") or 0
+
+                    if target_img_idx and (idx + 1) == target_img_idx:
+                        target_slide_id = slide_id
+
+                    entries.append({
+                        "id": slide_id,
+                        "title": f"Slide #{idx + 1} - {parent_title}",
+                        "url": clean_base_url,
+                        "playlist_items": str(idx + 1),
+                        "duration": "Foto" if is_photo_slide else (format_duration(dur_sec) if dur_sec else "Video"),
+                        "duration_seconds": dur_sec,
+                        "thumbnail": slide_thumb,
+                        "uploader": entry.get("uploader") or parent_uploader,
+                        "is_photo": is_photo_slide,
+                        "direct_url": direct_photo_url if is_photo_slide else None,
+                    })
+
+                return {
+                    "type": "playlist",
+                    "id": str(info.get("id") or "instagram_carousel"),
+                    "title": parent_title,
+                    "uploader": parent_uploader,
+                    "video_count": len(entries),
+                    "count": len(entries),
+                    "entries": entries,
+                    "videos": entries,
+                    "target_video_id": target_slide_id
+                }
+        elif is_ig and not entries_raw:
+            raise ValueError("Tidak ada slide media yang dapat diambil dari postingan Instagram ini.")
+        if not is_ig and 'entries' in info:
+            entries = []
+            for entry in entries_raw:
+                entries.append({
+                    "id": entry.get("id"),
+                    "title": entry.get("title", "Unknown Title"),
+                    "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry.get('id')}",
+                    "duration": format_duration(entry.get("duration")),
+                    "thumbnail": entry.get("thumbnail") or (entry.get("thumbnails")[-1].get("url") if entry.get("thumbnails") else ""),
+                    "uploader": entry.get("uploader", "Unknown Channel")
+                })
+            return {
+                "type": "playlist",
+                "id": info.get("id"),
+                "title": info.get("title", "YouTube Playlist"),
+                "uploader": info.get("uploader", "Various"),
+                "video_count": len(entries),
+                "count": len(entries),
+                "entries": entries,
+                "videos": entries
+            }
 
     duration_sec = info.get("duration") or 0
     formats = info.get("formats", [])
+
+    # Handle single photo posts (e.g. Instagram Photo post)
+    is_photo_post = bool(info.get("is_photo")) or (
+        bool(formats) and all(
+            f.get("format_id") == "source_photo" or (f.get("vcodec") == "none" and f.get("ext") in ("jpg", "jpeg", "png", "webp"))
+            for f in formats
+        )
+    )
+    if is_photo_post:
+        photo_fmt = next((f for f in formats if f.get("format_id") == "source_photo"), None) or formats[0]
+        pw = photo_fmt.get("width") or 1080
+        ph = photo_fmt.get("height") or 1080
+        p_url = photo_fmt.get("url") or info.get("thumbnail") or ""
+        candidate_thumbnails = []
+        if info.get("thumbnail"):
+            candidate_thumbnails.append(info.get("thumbnail"))
+        for t_item in reversed(info.get("thumbnails") or []):
+            t_url = t_item.get("url")
+            if t_url and t_url not in candidate_thumbnails:
+                candidate_thumbnails.append(t_url)
+        if p_url and p_url not in candidate_thumbnails:
+            candidate_thumbnails.insert(0, p_url)
+
+        best_thumb = candidate_thumbnails[0] if candidate_thumbnails else p_url
+        uploader_name = info.get("uploader") or info.get("channel") or ("Instagram User" if is_ig else "Web Image")
+        raw_title = info.get("title") or info.get("description") or "Instagram Photo"
+        display_title = clean_stream_title(raw_title) if raw_title else "Instagram Photo"
+
+        photo_res = {
+            "height": ph,
+            "label": f"Foto Kualitas Asli ({pw}x{ph} JPG)",
+            "badge": "Instagram Photo",
+            "codec": "JPEG Image",
+            "fps": 0,
+            "tbr": 0,
+            "has_real_size": False,
+            "filesize": 0,
+            "filesize_formatted": "Kualitas Asli (JPG)",
+            "format_id": "source_photo",
+            "container": "jpg",
+            "direct_url": p_url,
+            "is_photo": True,
+            "codecs": {
+                "compatible": {"codec": "JPEG Image", "format_id": "source_photo", "filesize": 0, "filesize_formatted": "Kualitas Asli (JPG)", "fps": 0},
+                "original": {"codec": "Original JPEG", "format_id": "source_photo", "filesize": 0, "filesize_formatted": "Kualitas Asli (JPG)", "fps": 0},
+                "prores": {"codec": "Original JPEG", "format_id": "source_photo", "filesize": 0, "filesize_formatted": "Kualitas Asli (JPG)", "fps": 0}
+            }
+        }
+        return {
+            "type": "video",
+            "id": str(info.get("id") or "instagram_photo"),
+            "title": display_title,
+            "uploader": uploader_name,
+            "duration": "Foto",
+            "duration_seconds": 0,
+            "views": f"{info.get('like_count', 0):,}" if info.get("like_count") else "N/A",
+            "thumbnail": best_thumb,
+            "thumbnail_candidates": candidate_thumbnails,
+            "webpage_url": info.get("webpage_url", url),
+            "source_type": "instagram" if is_ig else "web",
+            "is_stream": False,
+            "is_photo": True,
+            "preview_url": "",
+            "preview_options": [],
+            "resolutions": [photo_res],
+            "audio_presets": [],
+            "raw_formats": formats
+        }
 
     # Calculate best audio size
     audio_formats = [f for f in formats if f.get("vcodec") == "none" and f.get("acodec") != "none"]
@@ -1055,7 +1339,7 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
         "thumbnail": best_thumbnail,
         "thumbnail_candidates": candidate_thumbnails,
         "webpage_url": info.get("webpage_url", url),
-        "source_type": "youtube" if is_yt else ("hls" if is_stream else "web"),
+        "source_type": "youtube" if is_yt else ("instagram" if is_ig else ("hls" if is_stream else "web")),
         "is_stream": not is_yt,
         "preview_url": preview_stream_url,
         "preview_options": preview_options,
@@ -1190,7 +1474,7 @@ def is_playlist_url(url: str) -> bool:
 
 def parse_playlist(url: str, custom_headers: dict = None, max_items: int = None) -> dict:
     """Quickly extracts playlist metadata and item list without downloading manifests."""
-    target_url = url.strip()
+    target_url = validate_external_url(url)
     is_tt = is_tiktok_url(target_url)
 
     # For TikTok, normalize /playlist/ to /collection/ to match yt-dlp TikTokCollectionIE
