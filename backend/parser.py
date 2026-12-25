@@ -639,13 +639,15 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
     if custom_headers:
         ydl_opts['http_headers'] = custom_headers
 
-    # Enable Chrome impersonation via curl_cffi to pass Cloudflare TLS checks
-    try:
-        from yt_dlp.networking.impersonate import ImpersonateTarget
-        ydl_opts['impersonate'] = ImpersonateTarget.from_str('chrome')
-        ydl_opts['extractor_args'] = {'generic': {'impersonate': ['chrome']}}
-    except Exception:
-        pass
+    # Enable Chrome impersonation via curl_cffi for non-YouTube sites (Cloudflare TLS bypass).
+    # Do NOT force curl_cffi impersonate on YouTube, as it can trigger YouTube session/reload blocks.
+    if not is_yt:
+        try:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+            ydl_opts['impersonate'] = ImpersonateTarget.from_str('chrome')
+            ydl_opts['extractor_args'] = {'generic': {'impersonate': ['chrome']}}
+        except Exception:
+            pass
 
     info = None
     try:
@@ -653,7 +655,7 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
             info = ydl.extract_info(url, download=False)
     except Exception as e:
         raw_err = str(e)
-        # Fallback: if impersonate / curl_cffi hits any curl error (28 timeout, 77 bad CA, etc.) or TransportError, retry cleanly without impersonate
+        # Fallback 1: if impersonate / curl_cffi hits any curl error (28 timeout, 77 bad CA, etc.) or TransportError, retry cleanly without impersonate
         if any(term in raw_err.lower() for term in ("curl:", "curl ", "transporterror", "trust anchors", "cafile", "timed out", "timeout")) and 'impersonate' in ydl_opts:
             retry_opts = ydl_opts.copy()
             retry_opts.pop('impersonate', None)
@@ -663,6 +665,33 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                     info = retry_ydl.extract_info(url, download=False)
             except Exception as retry_e:
                 raw_err = str(retry_e)
+
+        # Fallback 2 (YouTube): handle "The page needs to be reloaded", format/client blocks, or stale cookies
+        if not info and is_yt and any(term in raw_err.lower() for term in ("page needs to be reloaded", "requested format is not available", "sign in to confirm", "not a bot")):
+            yt_fallback_attempts = []
+            # Attempt A: alternate YouTube player clients with current cookies
+            alt_opts = ydl_opts.copy()
+            alt_opts.pop('impersonate', None)
+            alt_args = dict(alt_opts.get('extractor_args') or {})
+            alt_args['youtube'] = {'player_client': ['android_vr', 'tv_simply', 'web_safari', 'ios']}
+            alt_opts['extractor_args'] = alt_args
+            yt_fallback_attempts.append(alt_opts)
+
+            # Attempt B: cookieless alternate clients if stale/flagged cookies caused the reload/bot rejection
+            if 'cookiefile' in ydl_opts or 'cookiesfrombrowser' in ydl_opts:
+                nocookie_opts = alt_opts.copy()
+                nocookie_opts.pop('cookiefile', None)
+                nocookie_opts.pop('cookiesfrombrowser', None)
+                yt_fallback_attempts.append(nocookie_opts)
+
+            for attempt_opts in yt_fallback_attempts:
+                try:
+                    with yt_dlp.YoutubeDL(attempt_opts) as fb_ydl:
+                        info = fb_ydl.extract_info(url, download=False)
+                    if info:
+                        break
+                except Exception as fb_e:
+                    raw_err = str(fb_e)
 
         if not info:
             clean_err = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', raw_err).strip()
@@ -674,6 +703,8 @@ def parse_url(url: str, custom_headers: dict = None, stream_title: str = None):
                     raise ValueError("CHROME_DPAPI_BLOCKED: Google Chrome versi terbaru di Windows memblokir pembacaan cookies langsung dari database (App-Bound DPAPI Encryption). Solusi: Gunakan opsi 'AUTO // File cookies.txt' di menu CONFIG dengan ekstensi Studio Download.")
                 if "could not copy" in err_low and "cookie database" in err_low:
                     raise ValueError("BROWSER_LOCKED: Database cookie browser terkunci oleh Windows karena browser sedang dibuka/berjalan. Tutup browser sepenuhnya terlebih dahulu, ATAU gunakan opsi 'AUTO // File cookies.txt' di menu CONFIG agar browser tidak perlu ditutup.")
+                if "page needs to be reloaded" in err_low:
+                    raise ValueError("YOUTUBE_RELOAD_REQUIRED: YouTube menolak sesi halaman saat ini ('The page needs to be reloaded'). Silakan sinkronkan ulang cookies YouTube terbaru lewat ekstensi Chrome Studio Download di menu CONFIG.")
                 if "sign in to confirm you're not a bot" in err_low or "not a bot" in err_low:
                     raise ValueError("BOT_CHECK_REQUIRED: YouTube mewajibkan verifikasi autentikasi (Sign in to confirm you're not a bot). Silakan gunakan file cookies.txt atau impor cookie browser di menu CONFIG.")
                 if "private video" in err_low:

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Studio Download",
+  "version": "2.0.0",
+  "identifier": "com.emfaisal.studiodownload",
+  "build": {
+    "frontendDist": "../../frontend"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Studio Download — Rust Media Engine",
+        "width": 1140,
+        "height": 820,
+        "minWidth": 920,
+        "minHeight": 680,
+        "backgroundColor": "#09090b",
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": [
+      "bin/yt-dlp.exe",
+      "bin/ffmpeg.exe",
+      "Extension"
+    ]
+  }
+}

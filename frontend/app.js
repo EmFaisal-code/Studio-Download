@@ -192,6 +192,10 @@ function setupEventListeners() {
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
+        window._streamTitle = '';
+        window._streamCookie = '';
+        window._streamUA = '';
+        window._lastRemoteStreamUrl = '';
         videoUrlInput.value = text.trim();
         showToast(window.i18n ? window.i18n.t('toast_stream_received', 'Tautan berhasil disalin dari clipboard.') : 'Tautan berhasil disalin dari clipboard.', 'success');
         analyzeVideo();
@@ -210,7 +214,14 @@ function setupEventListeners() {
 
   // Dynamic stream & platform badge detection
   videoUrlInput.addEventListener('input', () => {
-    const val = videoUrlInput.value.trim().toLowerCase();
+    const rawVal = videoUrlInput.value.trim();
+    if (window._lastRemoteStreamUrl && rawVal !== window._lastRemoteStreamUrl) {
+      window._streamTitle = '';
+      window._streamCookie = '';
+      window._streamUA = '';
+      window._lastRemoteStreamUrl = '';
+    }
+    const val = rawVal.toLowerCase();
     const urlTypeBadge = document.getElementById('urlTypeText');
     const urlTypeIcon = document.getElementById('urlTypeIcon');
     if (!urlTypeBadge) return;
@@ -450,6 +461,10 @@ function setupEventListeners() {
 
 // --- WebSocket Setup ---
 function initWebSocket() {
+  const portEl = document.getElementById('enginePortText');
+  if (portEl) {
+    portEl.textContent = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+  }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${window.location.host}/ws/progress`;
 
@@ -498,6 +513,7 @@ function initWebSocket() {
         window._streamTitle = msg.title || '';
         window._streamCookie = msg.cookie || '';
         window._streamUA = msg.user_agent || '';
+        window._lastRemoteStreamUrl = (msg.url || '').trim();
         showToast(`Menerima stream dari browser: ${msg.title || 'Video'}`, 'info');
         analyzeVideo();
       }
@@ -555,11 +571,18 @@ async function analyzeVideo() {
 
   try {
     const refererInput = document.getElementById('streamRefererInput');
-    const parsePayload = { 
+    const isSameRemoteStream = Boolean(window._lastRemoteStreamUrl && url === window._lastRemoteStreamUrl);
+    if (!isSameRemoteStream) {
+      window._streamTitle = '';
+      window._streamCookie = '';
+      window._streamUA = '';
+      window._lastRemoteStreamUrl = '';
+    }
+    const parsePayload = {
       url,
-      title: window._streamTitle || undefined,
-      cookie: window._streamCookie || undefined,
-      user_agent: window._streamUA || undefined
+      title: isSameRemoteStream ? (window._streamTitle || undefined) : undefined,
+      cookie: isSameRemoteStream ? (window._streamCookie || undefined) : undefined,
+      user_agent: isSameRemoteStream ? (window._streamUA || undefined) : undefined
     };
     if (refererInput && refererInput.value.trim()) {
       parsePayload.referer = refererInput.value.trim();
@@ -715,34 +738,70 @@ function renderAnalysisResult(info) {
   analysisCard.scrollIntoView({ behavior: 'smooth' });
 }
 
-// --- Multi-Clip Time Range Slicer ---
+// --- Multi-Clip Time Range Slicer & Visual Video Trimmer ---
 let clipItems = [];
 
 function parseWebTimeStr(val) {
-  if (!val) return 0;
-  const s = String(val).trim().replace(/['"]/g, '');
-  if (/^\d+$/.test(s)) return parseInt(s, 10);
-  const parts = s.split(':');
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number' && !Number.isNaN(val)) return Math.max(0, Math.floor(val));
+  const s = String(val).trim().toLowerCase().replace(/['"]/g, '');
+  if (!s) return 0;
+
+  // Support natural shorthand like "1h30m15s", "2h 5m", "90m", "45s"
+  if (/[hms]/.test(s)) {
+    const hMatch = s.match(/(\d+(?:\.\d+)?)\s*h/);
+    const mMatch = s.match(/(\d+(?:\.\d+)?)\s*m/);
+    const sMatch = s.match(/(\d+(?:\.\d+)?)\s*s/);
+    if (hMatch || mMatch || sMatch) {
+      const h = hMatch ? parseFloat(hMatch[1]) : 0;
+      const m = mMatch ? parseFloat(mMatch[1]) : 0;
+      const sec = sMatch ? parseFloat(sMatch[1]) : 0;
+      return Math.max(0, Math.floor(h * 3600 + m * 60 + sec));
+    }
+  }
+
+  if (/^\d+(?:\.\d+)?$/.test(s)) return Math.max(0, Math.floor(parseFloat(s)));
+
+  const parts = s.split(':').map((p) => p.trim());
   try {
     if (parts.length === 3) {
-      return Math.max(0, parseInt(parts[0] || 0, 10) * 3600 + parseInt(parts[1] || 0, 10) * 60 + parseInt(parts[2] || 0, 10));
+      const h = parseInt(parts[0] || '0', 10) || 0;
+      const m = parseInt(parts[1] || '0', 10) || 0;
+      const sec = Math.floor(parseFloat(parts[2] || '0') || 0);
+      return Math.max(0, h * 3600 + m * 60 + sec);
     } else if (parts.length === 2) {
-      return Math.max(0, parseInt(parts[0] || 0, 10) * 60 + parseInt(parts[1] || 0, 10));
+      const m = parseInt(parts[0] || '0', 10) || 0;
+      const sec = Math.floor(parseFloat(parts[1] || '0') || 0);
+      return Math.max(0, m * 60 + sec);
     } else if (parts.length === 1) {
-      return Math.max(0, parseInt(parts[0] || 0, 10));
+      return Math.max(0, Math.floor(parseFloat(parts[0] || '0') || 0));
     }
   } catch (e) {}
   return 0;
 }
 
-function formatWebDuration(seconds) {
-  if (!seconds || seconds <= 0) return '00:00';
+function formatWebHMS(seconds) {
+  const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(h)}:${p(m)}:${p(s)}`;
+}
+
+function shouldUseLongTimeFormat() {
+  const maxSec = currentVideoData ? Number(currentVideoData.duration_seconds || 0) : 0;
+  return maxSec >= 3600;
+}
+
+function formatWebDuration(seconds, forceHMS = false) {
+  if (!seconds || seconds <= 0) return forceHMS ? '00:00:00' : '00:00';
   seconds = Math.floor(seconds);
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
   const p = (n) => String(n).padStart(2, '0');
-  if (h > 0) return `${h}:${p(m)}:${p(s)}`;
+  if (h > 0 || forceHMS) return `${p(h)}:${p(m)}:${p(s)}`;
   return `${p(m)}:${p(s)}`;
 }
 
@@ -756,11 +815,42 @@ function formatWebTimeLabel(seconds) {
   return `${p(m)}.${p(s)}`;
 }
 
+function clampToVideoDuration(sec) {
+  const maxSec = currentVideoData ? Number(currentVideoData.duration_seconds || 0) : 0;
+  let v = Math.max(0, Math.floor(Number(sec) || 0));
+  if (maxSec > 0 && v > maxSec) v = Math.floor(maxSec);
+  return v;
+}
+
+function extractYouTubeVideoId(info) {
+  if (!info) return '';
+  const url = info.webpage_url || (videoUrlInput ? videoUrlInput.value.trim() : '');
+  const isYt = info.source_type === 'youtube' || /(?:youtube\.com|youtu\.be)/i.test(url);
+  if (!isYt) return '';
+  if (info.id && /^[A-Za-z0-9_-]{11}$/.test(String(info.id))) {
+    return String(info.id);
+  }
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/live\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/embed\/([A-Za-z0-9_-]{11})/
+  ];
+  for (const re of patterns) {
+    const m = url.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
 function initClipSlicerWeb() {
   const toggle = document.getElementById('enableClipToggle');
   const body = document.getElementById('clipBodyWrapper');
   const badge = document.getElementById('activeClipsBadge');
   const addBtn = document.getElementById('btnAddClipWeb');
+  const openVisualBtn = document.getElementById('btnOpenVisualTrimmer');
+  const openVisualInlineBtn = document.getElementById('btnOpenVisualTrimmerInline');
 
   if (!toggle) return;
 
@@ -768,10 +858,6 @@ function initClipSlicerWeb() {
     const isChecked = toggle.checked;
     if (body) body.style.display = isChecked ? 'block' : 'none';
     if (badge) badge.style.display = isChecked ? 'inline-block' : 'none';
-    if (isChecked && clipItems.length === 0) {
-      const maxSec = currentVideoData ? (currentVideoData.duration_seconds || 120) : 120;
-      addClipItemWeb(0, Math.min(maxSec, 120));
-    }
     renderClipItemsWeb();
   });
 
@@ -793,9 +879,19 @@ function initClipSlicerWeb() {
       addClipItemWeb(startSec, endSec);
     });
   }
+
+  if (openVisualBtn) {
+    openVisualBtn.addEventListener('click', () => openVisualTrimmer(0));
+  }
+  if (openVisualInlineBtn) {
+    openVisualInlineBtn.addEventListener('click', () => openVisualTrimmer(Math.max(0, clipItems.length - 1)));
+  }
+
+  initVisualTrimmerModal();
 }
 
 function resetClipSlicerWeb() {
+  closeVisualTrimmer(false);
   clipItems = [];
   const toggle = document.getElementById('enableClipToggle');
   const body = document.getElementById('clipBodyWrapper');
@@ -806,13 +902,16 @@ function resetClipSlicerWeb() {
   renderClipItemsWeb();
 }
 
-function addClipItemWeb(startSec, endSec) {
+function addClipItemWeb(startSec, endSec, label = '') {
+  const s = clampToVideoDuration(startSec);
+  const e = clampToVideoDuration(endSec);
+  const forceHMS = shouldUseLongTimeFormat() || s >= 3600 || e >= 3600;
   clipItems.push({
-    start: startSec,
-    end: endSec,
-    startStr: formatWebDuration(startSec),
-    endStr: formatWebDuration(endSec),
-    label: ''
+    start: s,
+    end: e,
+    startStr: formatWebDuration(s, forceHMS),
+    endStr: formatWebDuration(e, forceHMS),
+    label: label || ''
   });
   renderClipItemsWeb();
 }
@@ -821,8 +920,16 @@ function renderClipItemsWeb() {
   const container = document.getElementById('clipRowsList');
   const badge = document.getElementById('activeClipsBadge');
   const toggle = document.getElementById('enableClipToggle');
+  const hint = document.getElementById('clipDurationHint');
   const btnDev = startDownloadBtn ? startDownloadBtn.querySelector('.lbl-dev') : null;
   const btnNormal = startDownloadBtn ? startDownloadBtn.querySelector('.lbl-normal') : null;
+  const maxSec = currentVideoData ? Number(currentVideoData.duration_seconds || 0) : 0;
+  const forceHMS = shouldUseLongTimeFormat();
+
+  if (hint && maxSec > 0) {
+    const totalFmt = formatWebHMS(maxSec);
+    hint.textContent = `// Durasi total: ${totalFmt} — dukung format HH:MM:SS (> 1 jam) atau klik "Pilih Lewat Video" untuk potong langsung di timeline:`;
+  }
 
   if (badge) {
     badge.textContent = `[KLIP: ${clipItems.length}]`;
@@ -833,7 +940,7 @@ function renderClipItemsWeb() {
       if (btnDev) btnDev.textContent = `EXECUTE_DOWNLOAD (${clipItems.length} CLIPS)`;
       if (btnNormal) btnNormal.textContent = `Unduh ${clipItems.length} Klip Sekaligus`;
     } else {
-      const dur = formatWebDuration(clipItems[0].end - clipItems[0].start);
+      const dur = formatWebDuration(clipItems[0].end - clipItems[0].start, forceHMS);
       if (btnDev) btnDev.textContent = `EXECUTE_DOWNLOAD (1 CLIP [${dur}])`;
       if (btnNormal) btnNormal.textContent = `Unduh 1 Klip (${dur})`;
     }
@@ -845,25 +952,42 @@ function renderClipItemsWeb() {
   if (!container) return;
   container.innerHTML = '';
 
+  if (clipItems.length === 0) {
+    const emptyHint = document.createElement('div');
+    emptyHint.className = 'clip-empty-hint mono';
+    emptyHint.textContent = '// Belum ada klip. Klik "+ Tambah Rentang Klip" atau "Pilih Lewat Video" untuk mulai memotong.';
+    container.appendChild(emptyHint);
+    return;
+  }
+
   clipItems.forEach((clip, idx) => {
+    const rowForceHMS = forceHMS || clip.start >= 3600 || clip.end >= 3600;
+    clip.startStr = formatWebDuration(clip.start, rowForceHMS);
+    clip.endStr = formatWebDuration(clip.end, rowForceHMS);
+
     const row = document.createElement('div');
     row.className = 'clip-row mono';
-    row.style.cssText = 'display: flex; align-items: center; gap: 8px; background: #121318; border: 1px solid #27272a; border-left: 3px solid #38bdf8; border-radius: 6px; padding: 6px 10px; font-size: 11px;';
 
     const diff = clip.end - clip.start;
-    const durLabel = diff > 0 ? `[${formatWebDuration(diff)}]` : '[! SALAH]';
-    const durColor = diff > 0 ? 'var(--syntax-constant, #fbbf24)' : 'var(--accent-danger, #f43f5e)';
+    const isValid = diff > 0;
+    const durLabel = isValid ? `[${formatWebDuration(diff, rowForceHMS)}]` : '[! SALAH]';
 
     row.innerHTML = `
-      <span style="color: #38bdf8; font-weight: 700; min-width: 50px;">KLIP #${idx + 1}</span>
-      <span style="color: var(--text-muted); font-size: 10px;">MULAI:</span>
-      <input type="text" class="clip-start-input mono" value="${clip.startStr}" style="width: 65px; height: 24px; text-align: center; background: #0c0d11; border: 1px solid #27272a; border-radius: 4px; color: #f4f4f5; font-size: 11px; font-weight: 700;">
-      <span style="color: var(--text-muted);">➔</span>
-      <span style="color: var(--text-muted); font-size: 10px;">SELESAI:</span>
-      <input type="text" class="clip-end-input mono" value="${clip.endStr}" style="width: 65px; height: 24px; text-align: center; background: #0c0d11; border: 1px solid #27272a; border-radius: 4px; color: #f4f4f5; font-size: 11px; font-weight: 700;">
-      <span style="color: ${durColor}; font-weight: 700; min-width: 65px;">${durLabel}</span>
-      <input type="text" class="clip-label-input mono" value="${clip.label || ''}" placeholder="// Label (opsional)..." style="flex: 1; height: 24px; background: #0c0d11; border: 1px solid #27272a; border-radius: 4px; color: #f4f4f5; font-size: 11px; padding: 0 6px;">
-      <button type="button" class="btn-action-icon btn-action-delete" title="Hapus klip" style="padding: 2px;">
+      <span class="clip-row-idx">KLIP #${idx + 1}</span>
+      <span class="clip-field-lbl">MULAI:</span>
+      <input type="text" class="clip-start-input clip-time-input mono" value="${clip.startStr}" placeholder="${rowForceHMS ? '00:00:00' : '00:00'}" title="Format HH:MM:SS, MM:SS, atau 1h30m" spellcheck="false">
+      <span class="clip-arrow">→</span>
+      <span class="clip-field-lbl">SELESAI:</span>
+      <input type="text" class="clip-end-input clip-time-input mono" value="${clip.endStr}" placeholder="${rowForceHMS ? '00:00:00' : '00:00'}" title="Format HH:MM:SS, MM:SS, atau 1h30m" spellcheck="false">
+      <span class="clip-dur-badge ${isValid ? 'valid' : 'invalid'}">${durLabel}</span>
+      <input type="text" class="clip-label-input mono" value="${escapeHtml(clip.label || '')}" placeholder="// Label (opsional)...">
+      <button type="button" class="btn-action-icon clip-visual-row-btn" title="Pilih rentang ini lewat video langsung">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+          <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+        </svg>
+      </button>
+      <button type="button" class="btn-action-icon btn-action-delete" title="Hapus klip">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
     `;
@@ -871,22 +995,36 @@ function renderClipItemsWeb() {
     const sInp = row.querySelector('.clip-start-input');
     const eInp = row.querySelector('.clip-end-input');
     const lInp = row.querySelector('.clip-label-input');
+    const vBtn = row.querySelector('.clip-visual-row-btn');
     const dBtn = row.querySelector('.btn-action-delete');
 
-    sInp.addEventListener('change', () => {
-      clip.start = parseWebTimeStr(sInp.value);
-      clip.startStr = sInp.value.trim();
+    const commitStart = () => {
+      const parsed = clampToVideoDuration(parseWebTimeStr(sInp.value));
+      clip.start = parsed;
+      const useH = forceHMS || clip.start >= 3600 || clip.end >= 3600;
+      clip.startStr = formatWebDuration(clip.start, useH);
       renderClipItemsWeb();
-    });
+    };
 
-    eInp.addEventListener('change', () => {
-      clip.end = parseWebTimeStr(eInp.value);
-      clip.endStr = eInp.value.trim();
+    const commitEnd = () => {
+      const parsed = clampToVideoDuration(parseWebTimeStr(eInp.value));
+      clip.end = parsed;
+      const useH = forceHMS || clip.start >= 3600 || clip.end >= 3600;
+      clip.endStr = formatWebDuration(clip.end, useH);
       renderClipItemsWeb();
-    });
+    };
+
+    sInp.addEventListener('change', commitStart);
+    eInp.addEventListener('change', commitEnd);
+    sInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); commitStart(); } });
+    eInp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); commitEnd(); } });
 
     lInp.addEventListener('input', () => {
       clip.label = lInp.value.trim();
+    });
+
+    vBtn.addEventListener('click', () => {
+      openVisualTrimmer(idx);
     });
 
     dBtn.addEventListener('click', () => {
@@ -901,6 +1039,809 @@ function renderClipItemsWeb() {
 
     container.appendChild(row);
   });
+}
+
+// --- Visual Video Trimmer Modal Engine ---
+const trimmerState = {
+  isOpen: false,
+  mode: 'none', // 'youtube' | 'html5' | 'fallback'
+  ytPlayer: null,
+  ytReady: false,
+  ytApiLoading: false,
+  ytPendingVideoId: null,
+  pollTimer: null,
+  totalSec: 0,
+  currentSec: 0,
+  inSec: 0,
+  outSec: 120,
+  zoomSpan: 0, // 0 = Full video, otherwise window size in seconds (600 = 10m, 120 = 2m)
+  viewStart: 0,
+  previewStopAt: null,
+  editingIndex: 0,
+  workingClips: [],
+  dragMode: null, // 'playhead' | 'in' | 'out'
+  lastDragSeekTs: 0
+};
+
+function getTrimmerViewBounds() {
+  const total = Math.max(1, trimmerState.totalSec || 1);
+  if (!trimmerState.zoomSpan || trimmerState.zoomSpan <= 0 || trimmerState.zoomSpan >= total) {
+    return { start: 0, end: total, span: total };
+  }
+  const span = trimmerState.zoomSpan;
+  const maxStart = Math.max(0, total - span);
+  const start = Math.max(0, Math.min(maxStart, trimmerState.viewStart));
+  return { start, end: Math.min(total, start + span), span };
+}
+
+function centerTrimmerViewAround(anchorSec) {
+  const total = Math.max(1, trimmerState.totalSec || 1);
+  if (!trimmerState.zoomSpan || trimmerState.zoomSpan <= 0 || trimmerState.zoomSpan >= total) {
+    trimmerState.viewStart = 0;
+    return;
+  }
+  const half = trimmerState.zoomSpan / 2;
+  trimmerState.viewStart = Math.max(0, Math.min(total - trimmerState.zoomSpan, Math.round(anchorSec - half)));
+}
+
+function ensureSecVisibleInWindow(sec) {
+  const { start, end, span } = getTrimmerViewBounds();
+  if (trimmerState.zoomSpan > 0 && (sec < start || sec > end)) {
+    centerTrimmerViewAround(sec);
+    renderTrimmerRuler();
+    return true;
+  }
+  if (span > 0) return false;
+  return false;
+}
+
+function secToViewPct(sec) {
+  const { start, span } = getTrimmerViewBounds();
+  return ((sec - start) / Math.max(1, span)) * 100;
+}
+
+function ensureYouTubeIframeApi(onReady) {
+  if (window.YT && window.YT.Player) {
+    onReady();
+    return;
+  }
+  const prevCb = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    if (typeof prevCb === 'function') prevCb();
+    onReady();
+  };
+  if (!trimmerState.ytApiLoading) {
+    trimmerState.ytApiLoading = true;
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    tag.async = true;
+    document.head.appendChild(tag);
+  }
+}
+
+function initVisualTrimmerModal() {
+  const modal = document.getElementById('visualTrimmerModal');
+  if (!modal || modal.dataset.bound === '1') return;
+  modal.dataset.bound = '1';
+
+  const closeBtn = document.getElementById('closeTrimmerModalBtn');
+  const cancelBtn = document.getElementById('trimmerCancelBtn');
+  const applyBtn = document.getElementById('trimmerApplyBtn');
+  const addNextBtn = document.getElementById('trimmerAddNextClipBtn');
+  const playPauseBtn = document.getElementById('trimmerPlayPauseBtn');
+  const previewClipBtn = document.getElementById('trimmerPreviewClipBtn');
+  const speedSelect = document.getElementById('trimmerSpeedSelect');
+  const zoomBtns = modal.querySelectorAll('.trimmer-zoom-btn');
+  const markInBtn = document.getElementById('trimmerMarkInBtn');
+  const markOutBtn = document.getElementById('trimmerMarkOutBtn');
+  const gotoInBtn = document.getElementById('trimmerGotoInBtn');
+  const gotoOutBtn = document.getElementById('trimmerGotoOutBtn');
+  const inInput = document.getElementById('trimmerInInput');
+  const outInput = document.getElementById('trimmerOutInput');
+  const labelInput = document.getElementById('trimmerClipLabelInput');
+  const track = document.getElementById('trimmerTimelineTrack');
+  const handleIn = document.getElementById('trimmerHandleIn');
+  const handleOut = document.getElementById('trimmerHandleOut');
+  const hoverTip = document.getElementById('trimmerHoverTip');
+
+  closeBtn?.addEventListener('click', () => closeVisualTrimmer(false));
+  cancelBtn?.addEventListener('click', () => closeVisualTrimmer(false));
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeVisualTrimmer(false);
+  });
+
+  applyBtn?.addEventListener('click', () => closeVisualTrimmer(true));
+
+  addNextBtn?.addEventListener('click', () => {
+    const maxSec = trimmerState.totalSec || 3600;
+    const labelInput = document.getElementById('trimmerClipLabelInput');
+    const draftLabel = labelInput ? labelInput.value.trim() : '';
+
+    if (trimmerState.editingIndex >= 0) {
+      saveActiveTrimmerClipToWorking();
+    } else {
+      if (trimmerState.outSec <= trimmerState.inSec) {
+        showToast('Set titik Mulai dan Selesai yang valid sebelum menyimpan klip.', 'error');
+        return;
+      }
+      trimmerState.workingClips.push({
+        start: Math.max(0, Math.floor(trimmerState.inSec)),
+        end: Math.max(0, Math.floor(trimmerState.outSec)),
+        label: draftLabel
+      });
+    }
+
+    const lastEnd = trimmerState.workingClips.length > 0
+      ? trimmerState.workingClips[trimmerState.workingClips.length - 1].end
+      : trimmerState.outSec;
+    const nextStart = Math.min(lastEnd, Math.max(0, maxSec - 10));
+    const nextEnd = Math.min(maxSec, nextStart + 60);
+    startDraftClipInTrimmer(nextStart, nextEnd > nextStart ? nextEnd : maxSec);
+    trimmerSeekTo(trimmerState.inSec);
+    showToast(`Klip #${trimmerState.workingClips.length} disimpan. Tandai rentang berikutnya.`, 'success');
+  });
+
+  playPauseBtn?.addEventListener('click', () => {
+    trimmerState.previewStopAt = null;
+    toggleTrimmerPlayback();
+  });
+
+  previewClipBtn?.addEventListener('click', () => {
+    if (trimmerState.outSec <= trimmerState.inSec) {
+      showToast('Set titik Mulai dan Selesai yang valid terlebih dahulu.', 'error');
+      return;
+    }
+    trimmerState.previewStopAt = trimmerState.outSec;
+    trimmerSeekTo(trimmerState.inSec);
+    playTrimmerPlayback();
+  });
+
+  zoomBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const z = btn.dataset.zoom === 'full' ? 0 : parseInt(btn.dataset.zoom || '0', 10);
+      trimmerState.zoomSpan = Number.isFinite(z) && z > 0 ? z : 0;
+      const anchor = (trimmerState.inSec + trimmerState.outSec) / 2;
+      centerTrimmerViewAround(anchor);
+      zoomBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      renderTrimmerRuler();
+      updateTrimmerUI();
+    });
+  });
+
+  modal.querySelectorAll('.trimmer-jump-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      trimmerState.previewStopAt = null;
+      const delta = parseFloat(btn.dataset.seek || '0');
+      trimmerSeekTo(trimmerState.currentSec + delta);
+    });
+  });
+
+  speedSelect?.addEventListener('change', () => {
+    const rate = parseFloat(speedSelect.value) || 1;
+    if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+      try { trimmerState.ytPlayer.setPlaybackRate(rate); } catch (e) {}
+    } else if (trimmerState.mode === 'html5') {
+      const v = document.getElementById('trimmerHtmlVideo');
+      if (v) v.playbackRate = rate;
+    }
+  });
+
+  markInBtn?.addEventListener('click', () => {
+    const now = Math.floor(trimmerState.currentSec);
+    trimmerState.inSec = now;
+    if (trimmerState.outSec <= trimmerState.inSec) {
+      trimmerState.outSec = Math.min(trimmerState.totalSec || now + 60, now + 60);
+    }
+    saveActiveTrimmerClipToWorking();
+    updateTrimmerUI();
+  });
+
+  markOutBtn?.addEventListener('click', () => {
+    const now = Math.floor(trimmerState.currentSec);
+    trimmerState.outSec = now;
+    if (trimmerState.outSec <= trimmerState.inSec) {
+      trimmerState.inSec = Math.max(0, now - 30);
+    }
+    saveActiveTrimmerClipToWorking();
+    updateTrimmerUI();
+  });
+
+  gotoInBtn?.addEventListener('click', () => trimmerSeekTo(trimmerState.inSec));
+  gotoOutBtn?.addEventListener('click', () => trimmerSeekTo(trimmerState.outSec));
+
+  const commitInInput = () => {
+    const parsed = Math.min(trimmerState.totalSec || 999999, parseWebTimeStr(inInput.value));
+    trimmerState.inSec = parsed;
+    saveActiveTrimmerClipToWorking();
+    updateTrimmerUI();
+    trimmerSeekTo(parsed);
+  };
+
+  const commitOutInput = () => {
+    const parsed = Math.min(trimmerState.totalSec || 999999, parseWebTimeStr(outInput.value));
+    trimmerState.outSec = parsed;
+    saveActiveTrimmerClipToWorking();
+    updateTrimmerUI();
+    trimmerSeekTo(parsed);
+  };
+
+  inInput?.addEventListener('change', commitInInput);
+  outInput?.addEventListener('change', commitOutInput);
+  inInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitInInput(); } });
+  outInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitOutInput(); } });
+
+  labelInput?.addEventListener('input', () => {
+    saveActiveTrimmerClipToWorking();
+    renderTrimmerClipsStrip();
+  });
+
+  // Timeline scrubbing & handle dragging (zoom-aware)
+  const clientXToSec = (clientX) => {
+    if (!track || trimmerState.totalSec <= 0) return 0;
+    const rect = track.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const { start, span } = getTrimmerViewBounds();
+    return Math.max(0, Math.min(trimmerState.totalSec, Math.round(start + ratio * span)));
+  };
+
+  const onPointerMove = (e) => {
+    if (!trimmerState.dragMode) return;
+    const sec = clientXToSec(e.clientX);
+    if (trimmerState.dragMode === 'in') {
+      trimmerState.inSec = Math.min(sec, Math.max(0, trimmerState.outSec - 1));
+      saveActiveTrimmerClipToWorking();
+      updateTrimmerUI();
+      throttledDragSeek(trimmerState.inSec);
+    } else if (trimmerState.dragMode === 'out') {
+      trimmerState.outSec = Math.max(sec, Math.min(trimmerState.totalSec, trimmerState.inSec + 1));
+      saveActiveTrimmerClipToWorking();
+      updateTrimmerUI();
+      throttledDragSeek(trimmerState.outSec);
+    } else if (trimmerState.dragMode === 'playhead') {
+      trimmerState.currentSec = sec;
+      updateTrimmerUI();
+      throttledDragSeek(sec);
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (!trimmerState.dragMode) return;
+    const sec = clientXToSec(e.clientX);
+    const mode = trimmerState.dragMode;
+    trimmerState.dragMode = null;
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    if (mode === 'in') trimmerSeekTo(trimmerState.inSec);
+    else if (mode === 'out') trimmerSeekTo(trimmerState.outSec);
+    else trimmerSeekTo(sec);
+  };
+
+  const startDrag = (mode, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    trimmerState.dragMode = mode;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    onPointerMove(e);
+  };
+
+  handleIn?.addEventListener('pointerdown', (e) => startDrag('in', e));
+  handleOut?.addEventListener('pointerdown', (e) => startDrag('out', e));
+  track?.addEventListener('pointerdown', (e) => {
+    if (e.target === handleIn || e.target === handleOut || handleIn?.contains(e.target) || handleOut?.contains(e.target)) return;
+    startDrag('playhead', e);
+  });
+
+  track?.addEventListener('pointermove', (e) => {
+    if (!hoverTip || trimmerState.totalSec <= 0) return;
+    const rect = track.getBoundingClientRect();
+    const relX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const { start, span } = getTrimmerViewBounds();
+    const sec = Math.max(0, Math.min(trimmerState.totalSec, Math.round(start + (relX / Math.max(1, rect.width)) * span)));
+    hoverTip.textContent = formatWebHMS(sec);
+    hoverTip.style.left = `${(relX / Math.max(1, rect.width)) * 100}%`;
+    hoverTip.style.display = 'block';
+  });
+
+  track?.addEventListener('pointerleave', () => {
+    if (hoverTip) hoverTip.style.display = 'none';
+  });
+
+  // Keyboard shortcuts while Visual Trimmer modal is open
+  document.addEventListener('keydown', (e) => {
+    if (!trimmerState.isOpen) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeVisualTrimmer(false);
+      return;
+    }
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      toggleTrimmerPlayback();
+    } else if (e.key === 'i' || e.key === 'I') {
+      e.preventDefault();
+      markInBtn?.click();
+    } else if (e.key === 'o' || e.key === 'O') {
+      e.preventDefault();
+      markOutBtn?.click();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      trimmerSeekTo(trimmerState.currentSec - (e.shiftKey ? 30 : 5));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      trimmerSeekTo(trimmerState.currentSec + (e.shiftKey ? 30 : 5));
+    }
+  });
+}
+
+function throttledDragSeek(sec) {
+  const now = Date.now();
+  if (now - trimmerState.lastDragSeekTs > 140) {
+    trimmerState.lastDragSeekTs = now;
+    trimmerSeekTo(sec);
+  }
+}
+
+function openVisualTrimmer(focusIndex = 0) {
+  if (!currentVideoData) {
+    showToast('Analisis video terlebih dahulu sebelum membuka Visual Trimmer.', 'error');
+    return;
+  }
+
+  const modal = document.getElementById('visualTrimmerModal');
+  if (!modal) return;
+
+  const knownDur = Math.floor(Number(currentVideoData.duration_seconds || 0));
+  const maxClipEnd = clipItems.reduce((m, c) => Math.max(m, Number(c.end) || 0), 0);
+  const totalSec = knownDur > 0 ? knownDur : Math.max(120, maxClipEnd);
+  trimmerState.totalSec = totalSec;
+  if (knownDur <= 0) {
+    showToast('Durasi total stream belum terdeteksi — Anda tetap bisa mengisi HH:MM:SS secara manual.', 'info');
+  }
+  trimmerState.zoomSpan = 0;
+  trimmerState.viewStart = 0;
+  trimmerState.previewStopAt = null;
+  modal.querySelectorAll('.trimmer-zoom-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.zoom === 'full');
+  });
+
+  // Clone existing saved clips; do NOT auto-create a dummy #1 clip when empty
+  trimmerState.workingClips = clipItems.map((c) => ({
+    start: clampToVideoDuration(c.start),
+    end: clampToVideoDuration(c.end),
+    label: c.label || ''
+  }));
+
+  trimmerState.isOpen = true;
+  modal.style.display = 'flex';
+  document.body.style.overflow = 'hidden';
+
+  if (trimmerState.workingClips.length > 0) {
+    const safeIdx = Math.max(0, Math.min(focusIndex, trimmerState.workingClips.length - 1));
+    selectWorkingClipInTrimmer(safeIdx);
+  } else {
+    startDraftClipInTrimmer(0, Math.min(totalSec, 120));
+  }
+  renderTrimmerRuler();
+  mountTrimmerPlayer();
+  startTrimmerPoller();
+}
+
+function startDraftClipInTrimmer(startSec, endSec) {
+  trimmerState.editingIndex = -1;
+  trimmerState.inSec = Math.max(0, Math.floor(startSec));
+  trimmerState.outSec = Math.max(0, Math.floor(endSec));
+  trimmerState.currentSec = trimmerState.inSec;
+
+  const pill = document.getElementById('trimmerEditingPill');
+  const labelInput = document.getElementById('trimmerClipLabelInput');
+  if (pill) pill.textContent = 'KLIP BARU';
+  if (labelInput) labelInput.value = '';
+
+  updateTrimmerUI();
+  renderTrimmerClipsStrip();
+}
+
+function selectWorkingClipInTrimmer(idx) {
+  trimmerState.editingIndex = idx;
+  const clip = trimmerState.workingClips[idx];
+  if (!clip) return;
+  trimmerState.inSec = clip.start;
+  trimmerState.outSec = clip.end;
+  trimmerState.currentSec = clip.start;
+
+  const pill = document.getElementById('trimmerEditingPill');
+  const labelInput = document.getElementById('trimmerClipLabelInput');
+  if (pill) pill.textContent = `KLIP #${idx + 1}`;
+  if (labelInput) labelInput.value = clip.label || '';
+
+  updateTrimmerUI();
+  renderTrimmerClipsStrip();
+}
+
+function saveActiveTrimmerClipToWorking() {
+  if (trimmerState.editingIndex < 0) return;
+  const clip = trimmerState.workingClips[trimmerState.editingIndex];
+  if (!clip) return;
+  clip.start = Math.max(0, Math.floor(trimmerState.inSec));
+  clip.end = Math.max(0, Math.floor(trimmerState.outSec));
+  const labelInput = document.getElementById('trimmerClipLabelInput');
+  if (labelInput) clip.label = labelInput.value.trim();
+}
+
+function mountTrimmerPlayer() {
+  const ytHost = document.getElementById('trimmerYtHost');
+  const htmlVideo = document.getElementById('trimmerHtmlVideo');
+  const fallbackStage = document.getElementById('trimmerFallbackStage');
+  const fallbackThumb = document.getElementById('trimmerFallbackThumb');
+
+  if (ytHost) ytHost.style.display = 'none';
+  if (htmlVideo) {
+    htmlVideo.pause();
+    htmlVideo.removeAttribute('src');
+    htmlVideo.style.display = 'none';
+  }
+  if (fallbackStage) fallbackStage.style.display = 'none';
+
+  const ytId = extractYouTubeVideoId(currentVideoData);
+  const previewUrl = currentVideoData && currentVideoData.preview_url ? String(currentVideoData.preview_url) : '';
+
+  if (ytId) {
+    trimmerState.mode = 'youtube';
+    if (ytHost) ytHost.style.display = 'block';
+    ensureYouTubeIframeApi(() => {
+      if (!trimmerState.isOpen) return;
+      if (trimmerState.ytPlayer && trimmerState.ytReady) {
+        try {
+          trimmerState.ytPlayer.cueVideoById({ videoId: ytId, startSeconds: trimmerState.inSec });
+          return;
+        } catch (e) {}
+      }
+      if (trimmerState.ytPlayer) {
+        try { trimmerState.ytPlayer.destroy(); } catch (e) {}
+        trimmerState.ytPlayer = null;
+      }
+      const host = document.getElementById('trimmerYtHost');
+      if (host) host.innerHTML = '<div id="trimmerYtPlayer"></div>';
+      trimmerState.ytReady = false;
+      trimmerState.ytPlayer = new window.YT.Player('trimmerYtPlayer', {
+        videoId: ytId,
+        playerVars: {
+          autoplay: 0,
+          controls: 1,
+          rel: 0,
+          modestbranding: 1,
+          start: Math.floor(trimmerState.inSec),
+          origin: window.location.origin
+        },
+        events: {
+          onReady: (ev) => {
+            trimmerState.ytReady = true;
+            const dur = Math.floor(ev.target.getDuration ? ev.target.getDuration() : 0);
+            if (dur > trimmerState.totalSec) {
+              trimmerState.totalSec = dur;
+              renderTrimmerRuler();
+              updateTrimmerUI();
+            }
+            if (trimmerState.inSec > 0) {
+              try { ev.target.seekTo(trimmerState.inSec, true); } catch (err) {}
+            }
+          },
+          onStateChange: () => updatePlayButtonState()
+        }
+      });
+    });
+  } else if (previewUrl && (previewUrl.startsWith('http://') || previewUrl.startsWith('https://')) && !previewUrl.includes('.m3u8')) {
+    trimmerState.mode = 'html5';
+    if (htmlVideo) {
+      htmlVideo.src = previewUrl;
+      htmlVideo.style.display = 'block';
+      htmlVideo.onloadedmetadata = () => {
+        if (htmlVideo.duration && Number.isFinite(htmlVideo.duration)) {
+          const dur = Math.floor(htmlVideo.duration);
+          if (dur > trimmerState.totalSec) {
+            trimmerState.totalSec = dur;
+            renderTrimmerRuler();
+          }
+        }
+        if (trimmerState.inSec > 0) htmlVideo.currentTime = trimmerState.inSec;
+        updateTrimmerUI();
+      };
+      htmlVideo.onplay = updatePlayButtonState;
+      htmlVideo.onpause = updatePlayButtonState;
+      htmlVideo.onerror = () => {
+        if (!trimmerState.isOpen) return;
+        htmlVideo.style.display = 'none';
+        trimmerState.mode = 'fallback';
+        if (fallbackStage) fallbackStage.style.display = 'flex';
+        if (fallbackThumb) {
+          fallbackThumb.src = currentVideoData.thumbnail || DEFAULT_VIDEO_FALLBACK_THUMB;
+        }
+      };
+    }
+  } else {
+    trimmerState.mode = 'fallback';
+    if (fallbackStage) fallbackStage.style.display = 'flex';
+    if (fallbackThumb) {
+      fallbackThumb.src = currentVideoData.thumbnail || DEFAULT_VIDEO_FALLBACK_THUMB;
+    }
+  }
+}
+
+function playTrimmerPlayback() {
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try { trimmerState.ytPlayer.playVideo(); } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    if (v) v.play().catch(() => {});
+  }
+  updatePlayButtonState();
+}
+
+function pauseTrimmerPlayback() {
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try { trimmerState.ytPlayer.pauseVideo(); } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    if (v) v.pause();
+  }
+  updatePlayButtonState();
+}
+
+function toggleTrimmerPlayback() {
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try {
+      const st = trimmerState.ytPlayer.getPlayerState();
+      if (st === 1) trimmerState.ytPlayer.pauseVideo();
+      else trimmerState.ytPlayer.playVideo();
+    } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    if (v) {
+      if (v.paused) v.play().catch(() => {});
+      else v.pause();
+    }
+  }
+  updatePlayButtonState();
+}
+
+function updatePlayButtonState() {
+  const icon = document.getElementById('trimmerPlayIcon');
+  const label = document.getElementById('trimmerPlayLabel');
+  let playing = false;
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try { playing = trimmerState.ytPlayer.getPlayerState() === 1; } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    playing = Boolean(v && !v.paused);
+  }
+  if (icon) icon.textContent = playing ? '⏸' : '▶';
+  if (label) label.textContent = playing ? 'Jeda' : 'Putar';
+}
+
+function trimmerSeekTo(sec) {
+  const clamped = Math.max(0, Math.min(trimmerState.totalSec || 999999, Math.floor(Number(sec) || 0)));
+  trimmerState.currentSec = clamped;
+  ensureSecVisibleInWindow(clamped);
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try { trimmerState.ytPlayer.seekTo(clamped, true); } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    if (v) {
+      try { v.currentTime = clamped; } catch (e) {}
+    }
+  }
+  updateTrimmerUI();
+}
+
+function startTrimmerPoller() {
+  if (trimmerState.pollTimer) clearInterval(trimmerState.pollTimer);
+  trimmerState.pollTimer = setInterval(() => {
+    if (!trimmerState.isOpen || trimmerState.dragMode) return;
+    let cur = null;
+    if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+      try {
+        const t = trimmerState.ytPlayer.getCurrentTime();
+        if (typeof t === 'number' && !Number.isNaN(t)) cur = Math.floor(t);
+      } catch (e) {}
+    } else if (trimmerState.mode === 'html5') {
+      const v = document.getElementById('trimmerHtmlVideo');
+      if (v && !Number.isNaN(v.currentTime)) cur = Math.floor(v.currentTime);
+    }
+    if (cur !== null) {
+      trimmerState.currentSec = cur;
+      if (trimmerState.previewStopAt !== null && cur >= trimmerState.previewStopAt) {
+        trimmerState.previewStopAt = null;
+        pauseTrimmerPlayback();
+      }
+      updateTrimmerUI(true);
+    }
+  }, 220);
+}
+
+function renderTrimmerRuler() {
+  const ruler = document.getElementById('trimmerRuler');
+  const winLabel = document.getElementById('trimmerWindowLabel');
+  const { start, end, span } = getTrimmerViewBounds();
+  if (winLabel) {
+    winLabel.textContent = trimmerState.zoomSpan > 0
+      ? `ZOOM: ${formatWebHMS(start)} — ${formatWebHMS(end)}`
+      : `TAMPILAN PENUH: ${formatWebHMS(start)} — ${formatWebHMS(end)}`;
+  }
+  if (!ruler) return;
+  const spans = ruler.querySelectorAll('span');
+  const marks = [0, 0.25, 0.5, 0.75, 1];
+  spans.forEach((sp, i) => {
+    sp.textContent = formatWebHMS(Math.round(start + span * (marks[i] || 0)));
+  });
+}
+
+function renderTrimmerClipsStrip() {
+  const strip = document.getElementById('trimmerClipsStrip');
+  const ghostHost = document.getElementById('trimmerGhostClips');
+  if (!strip) return;
+  strip.innerHTML = '';
+  if (ghostHost) ghostHost.innerHTML = '';
+
+  const { start, end } = getTrimmerViewBounds();
+
+  trimmerState.workingClips.forEach((c, i) => {
+    // Render ghost bar on timeline for non-active clips within view window
+    if (ghostHost && i !== trimmerState.editingIndex && c.end > c.start) {
+      const visS = Math.max(start, Math.min(end, c.start));
+      const visE = Math.max(start, Math.min(end, c.end));
+      if (visE > visS) {
+        const g = document.createElement('div');
+        g.className = 'trimmer-ghost-bar';
+        const sPct = secToViewPct(visS);
+        const ePct = secToViewPct(visE);
+        g.style.left = `${sPct}%`;
+        g.style.width = `${Math.max(0.4, ePct - sPct)}%`;
+        g.title = `KLIP #${i + 1}: ${formatWebHMS(c.start)} - ${formatWebHMS(c.end)}`;
+        ghostHost.appendChild(g);
+      }
+    }
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `trimmer-clip-chip ${i === trimmerState.editingIndex ? 'active' : ''}`;
+    const lbl = c.label ? ` • ${escapeHtml(c.label)}` : '';
+    chip.innerHTML = `<span>#${i + 1}</span> <strong>${formatWebHMS(c.start)} → ${formatWebHMS(c.end)}</strong>${lbl}`;
+    chip.addEventListener('click', () => {
+      saveActiveTrimmerClipToWorking();
+      selectWorkingClipInTrimmer(i);
+      trimmerSeekTo(trimmerState.inSec);
+    });
+    strip.appendChild(chip);
+  });
+}
+
+function updateTrimmerUI(lightweight = false) {
+  const { start, end } = getTrimmerViewBounds();
+  const curRawPct = secToViewPct(trimmerState.currentSec);
+  const curClamped = Math.max(0, Math.min(100, curRawPct));
+
+  const sel = document.getElementById('trimmerSelectionRange');
+  const hIn = document.getElementById('trimmerHandleIn');
+  const hOut = document.getElementById('trimmerHandleOut');
+  const playhead = document.getElementById('trimmerPlayhead');
+  const curTimeEl = document.getElementById('trimmerCurrentTime');
+  const maxTimeEl = document.getElementById('trimmerMaxTime');
+  const totalEl = document.getElementById('trimmerTotalDuration');
+
+  if (playhead) {
+    const visible = curRawPct >= -0.5 && curRawPct <= 100.5;
+    playhead.style.display = visible ? 'block' : 'none';
+    playhead.style.left = `${curClamped}%`;
+  }
+  if (curTimeEl) curTimeEl.textContent = formatWebHMS(trimmerState.currentSec);
+  if (maxTimeEl) maxTimeEl.textContent = formatWebHMS(trimmerState.totalSec);
+  if (totalEl) totalEl.textContent = `TOTAL ${formatWebHMS(trimmerState.totalSec)}`;
+
+  if (lightweight) return;
+
+  const visInSec = Math.max(start, Math.min(end, trimmerState.inSec));
+  const visOutSec = Math.max(start, Math.min(end, trimmerState.outSec));
+  const selLeftPct = secToViewPct(Math.min(visInSec, visOutSec));
+  const selRightPct = secToViewPct(Math.max(visInSec, visOutSec));
+
+  if (sel) {
+    const visibleRange = trimmerState.outSec >= start && trimmerState.inSec <= end && selRightPct > selLeftPct;
+    sel.style.display = visibleRange ? 'block' : 'none';
+    sel.style.left = `${selLeftPct}%`;
+    sel.style.width = `${Math.max(0.4, selRightPct - selLeftPct)}%`;
+  }
+
+  const inRawPct = secToViewPct(trimmerState.inSec);
+  const outRawPct = secToViewPct(trimmerState.outSec);
+  if (hIn) {
+    const inVis = inRawPct >= -1 && inRawPct <= 101;
+    hIn.style.display = inVis ? 'flex' : 'none';
+    hIn.style.left = `${Math.max(0, Math.min(100, inRawPct))}%`;
+    hIn.classList.toggle('edge-left', inRawPct < 4);
+    hIn.classList.toggle('edge-right', inRawPct > 96);
+  }
+  if (hOut) {
+    const outVis = outRawPct >= -1 && outRawPct <= 101;
+    hOut.style.display = outVis ? 'flex' : 'none';
+    hOut.style.left = `${Math.max(0, Math.min(100, outRawPct))}%`;
+    hOut.classList.toggle('edge-left', outRawPct < 4);
+    hOut.classList.toggle('edge-right', outRawPct > 96);
+  }
+
+  const inInput = document.getElementById('trimmerInInput');
+  const outInput = document.getElementById('trimmerOutInput');
+  const durEl = document.getElementById('trimmerClipDuration');
+  if (inInput && document.activeElement !== inInput) inInput.value = formatWebHMS(trimmerState.inSec);
+  if (outInput && document.activeElement !== outInput) outInput.value = formatWebHMS(trimmerState.outSec);
+
+  const diff = trimmerState.outSec - trimmerState.inSec;
+  if (durEl) {
+    durEl.textContent = diff > 0 ? formatWebHMS(diff) : 'RENTANG SALAH';
+    durEl.classList.toggle('invalid', diff <= 0);
+  }
+  renderTrimmerClipsStrip();
+}
+
+function closeVisualTrimmer(applyChanges = false) {
+  const modal = document.getElementById('visualTrimmerModal');
+  if (trimmerState.pollTimer) {
+    clearInterval(trimmerState.pollTimer);
+    trimmerState.pollTimer = null;
+  }
+
+  if (trimmerState.mode === 'youtube' && trimmerState.ytPlayer && trimmerState.ytReady) {
+    try { trimmerState.ytPlayer.pauseVideo(); } catch (e) {}
+  } else if (trimmerState.mode === 'html5') {
+    const v = document.getElementById('trimmerHtmlVideo');
+    if (v) v.pause();
+  }
+
+  if (applyChanges && trimmerState.isOpen) {
+    let candidateClips = trimmerState.workingClips.map((c) => ({ ...c }));
+    if (trimmerState.editingIndex >= 0) {
+      saveActiveTrimmerClipToWorking();
+      candidateClips = trimmerState.workingClips.map((c) => ({ ...c }));
+    } else if (trimmerState.outSec > trimmerState.inSec) {
+      const labelInput = document.getElementById('trimmerClipLabelInput');
+      candidateClips.push({
+        start: Math.max(0, Math.floor(trimmerState.inSec)),
+        end: Math.max(0, Math.floor(trimmerState.outSec)),
+        label: labelInput ? labelInput.value.trim() : ''
+      });
+    }
+    const valid = candidateClips.filter((c) => c.end > c.start);
+    if (valid.length === 0) {
+      showToast('Rentang klip tidak valid (Waktu Selesai harus lebih besar dari Mulai).', 'error');
+      return;
+    }
+    const forceHMS = shouldUseLongTimeFormat();
+    clipItems = valid.map((c) => {
+      const useH = forceHMS || c.start >= 3600 || c.end >= 3600;
+      return {
+        start: c.start,
+        end: c.end,
+        startStr: formatWebDuration(c.start, useH),
+        endStr: formatWebDuration(c.end, useH),
+        label: c.label || ''
+      };
+    });
+    const toggle = document.getElementById('enableClipToggle');
+    const body = document.getElementById('clipBodyWrapper');
+    const badge = document.getElementById('activeClipsBadge');
+    if (toggle) toggle.checked = true;
+    if (body) body.style.display = 'block';
+    if (badge) badge.style.display = 'inline-block';
+    renderClipItemsWeb();
+    showToast(`${clipItems.length} rentang klip diterapkan dari Visual Trimmer.`, 'success');
+  }
+
+  trimmerState.isOpen = false;
+  if (modal) modal.style.display = 'none';
+  document.body.style.overflow = '';
 }
 
 // --- Start Download ---
@@ -923,14 +1864,36 @@ async function handleStartDownload() {
   };
 
   if (activeMode === 'video') {
+    const codecPref = videoCodecSelect ? videoCodecSelect.value : 'compatible';
     payload.height = selectedVideoFormat ? selectedVideoFormat.height : null;
+    payload.fps = selectedVideoFormat && selectedVideoFormat.fps ? Number(selectedVideoFormat.fps) : null;
     payload.format = videoContainerSelect.value || 'mkv';
-    payload.codec_preference = videoCodecSelect ? videoCodecSelect.value : 'compatible';
-    payload.filesize_approx = selectedVideoFormat ? selectedVideoFormat.filesize_formatted : '';
+    payload.codec_preference = codecPref;
+
+    // Pick codec-specific format_id & metadata when available
+    let chosenMeta = selectedVideoFormat;
+    if (selectedVideoFormat && selectedVideoFormat.codecs) {
+      if (codecPref === 'original' && selectedVideoFormat.codecs.original) {
+        chosenMeta = selectedVideoFormat.codecs.original;
+      } else if (codecPref === 'prores' && selectedVideoFormat.codecs.prores) {
+        chosenMeta = selectedVideoFormat.codecs.prores;
+      } else if (codecPref === 'compatible' && selectedVideoFormat.codecs.compatible) {
+        chosenMeta = selectedVideoFormat.codecs.compatible;
+      } else if (codecPref === 'av1') {
+        const orig = selectedVideoFormat.codecs.original;
+        chosenMeta = (orig && orig.codec === 'AV1') ? orig : null;
+      }
+    }
+
+    payload.filesize_approx = (chosenMeta && chosenMeta.filesize_formatted) || (selectedVideoFormat ? selectedVideoFormat.filesize_formatted : '');
     payload.bitrate = selectedVideoFormat ? (selectedVideoFormat.tbr ? `${Math.round(selectedVideoFormat.tbr)} kbps` : `${selectedVideoFormat.height}p`) : '';
-    if (selectedVideoFormat) {
-      if (selectedVideoFormat.format_id) payload.format_id = selectedVideoFormat.format_id;
-      if (selectedVideoFormat.direct_url) payload.direct_url = selectedVideoFormat.direct_url;
+    if (chosenMeta && chosenMeta.format_id) {
+      payload.format_id = chosenMeta.format_id;
+    } else if (selectedVideoFormat && selectedVideoFormat.format_id && codecPref !== 'av1') {
+      payload.format_id = selectedVideoFormat.format_id;
+    }
+    if (selectedVideoFormat && selectedVideoFormat.direct_url && codecPref !== 'av1') {
+      payload.direct_url = selectedVideoFormat.direct_url;
     }
   } else {
     payload.format = selectedAudioFormat ? selectedAudioFormat.format : 'mp3';
@@ -946,10 +1909,12 @@ async function handleStartDownload() {
   if (refererInput && refererInput.value.trim()) {
     payload.referer = refererInput.value.trim();
   }
-  if (window._streamCookie) {
+  const activeUrl = (videoUrlInput && videoUrlInput.value.trim()) || payload.url;
+  const isSameRemote = Boolean(window._lastRemoteStreamUrl && activeUrl === window._lastRemoteStreamUrl);
+  if (isSameRemote && window._streamCookie) {
     payload.cookie = window._streamCookie;
   }
-  if (window._streamUA) {
+  if (isSameRemote && window._streamUA) {
     payload.user_agent = window._streamUA;
   }
 
@@ -1068,11 +2033,19 @@ function renderTasks() {
         </button>
       `;
     } else if (isPaused) {
-      actionButtons = `
+      const diskRecheckBtn = task.disk_low ? `
+        <button class="btn-action-small mono" style="color:var(--syntax-string, #4ade80); border-color: rgba(74,222,128,0.35)" onclick="recheckDiskTask('${safeId}')">
+          <span class="lbl-dev">RECHECK_DISK</span>
+          <span class="lbl-normal">Cek Ulang Disk</span>
+        </button>
+      ` : `
         <button class="btn-action-small mono" style="color:var(--accent-contrast, #38bdf8); border-color: rgba(56,189,248,0.3)" onclick="resumeTask('${safeId}')">
           <span class="lbl-dev">RESUME</span>
           <span class="lbl-normal">Lanjutkan</span>
         </button>
+      `;
+      actionButtons = `
+        ${diskRecheckBtn}
         <button class="btn-action-small mono" style="color:var(--accent-danger); border-color: rgba(244,63,94,0.3)" onclick="cancelTask('${safeId}')">
           <span class="lbl-dev">ABORT</span>
           <span class="lbl-normal">Batal</span>
@@ -1161,7 +2134,12 @@ function renderTasks() {
 
 async function pauseTask(taskId) {
   try {
-    await fetch(`/api/tasks/${taskId}/pause`, { method: 'POST' });
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/pause`, { method: 'POST' });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      showToast(errData.detail || 'Gagal menjeda unduhan.', 'error');
+      return;
+    }
     if (activeTasksMap[taskId]) {
       activeTasksMap[taskId].status = 'paused';
       renderTasks();
@@ -1174,7 +2152,12 @@ async function pauseTask(taskId) {
 
 async function resumeTask(taskId) {
   try {
-    await fetch(`/api/tasks/${taskId}/resume`, { method: 'POST' });
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume`, { method: 'POST' });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      showToast(errData.detail || 'Gagal melanjutkan unduhan.', 'error');
+      return;
+    }
     if (activeTasksMap[taskId]) {
       activeTasksMap[taskId].status = 'downloading';
       renderTasks();
@@ -1182,6 +2165,20 @@ async function resumeTask(taskId) {
     showToast('Melanjutkan unduhan...', 'info');
   } catch (err) {
     showToast('Gagal melanjutkan unduhan.', 'error');
+  }
+}
+
+async function recheckDiskTask(taskId) {
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recheck-disk`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      showToast(data.message || 'Ruang disk mencukupi. Melanjutkan konversi...', 'success');
+    } else {
+      showToast(data.message || data.detail || 'Ruang penyimpanan masih belum mencukupi.', 'error');
+    }
+  } catch (err) {
+    showToast('Gagal memeriksa ruang penyimpanan.', 'error');
   }
 }
 
@@ -1435,6 +2432,10 @@ function renderHistory() {
 function redownloadFromHistory(encodedUrl) {
   const url = decodeURIComponent(encodedUrl);
   if (!url) return;
+  window._streamTitle = '';
+  window._streamCookie = '';
+  window._streamUA = '';
+  window._lastRemoteStreamUrl = '';
   const urlInput = document.getElementById('videoUrlInput') || document.getElementById('urlInput');
   if (urlInput) {
     urlInput.value = url;

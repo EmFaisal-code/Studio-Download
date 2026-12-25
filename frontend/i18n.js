@@ -4,7 +4,7 @@ const i18nData = {
   id: {
     // Brand & Header
     brand_title: 'Studio Download',
-    brand_version: 'v1.0',
+    brand_version: 'v2.0',
     made_by: 'Dibuat oleh',
     support_creator: 'Dukung di Sociabuzz',
     check_updates: 'Cek Update',
@@ -19,10 +19,10 @@ const i18nData = {
     lang_badge: '🇮🇩 ID',
 
     // Hero Section
-    hero_eyebrow: 'YouTube & TikTok HD Media Extractor',
+    hero_eyebrow: 'YouTube, TikTok & Instagram HD Media Extractor',
     hero_title: 'Studio',
     hero_title_accent: 'Download',
-    hero_desc: 'Engine ekstraksi media YouTube & TikTok hingga <strong>4K / HD (No Watermark)</strong> dan audio <strong>AAC 44.1kHz / MP3 320kbps</strong>. Output format universal & kompatibel dengan berbagai software video editor (NLE) serta media player tanpa black screen.',
+    hero_desc: 'Engine ekstraksi media YouTube, TikTok &amp; Instagram hingga <strong>4K / HD (No Watermark)</strong> dan audio <strong>AAC 44.1kHz / MP3 320kbps</strong>. Output format universal &amp; kompatibel dengan berbagai software video editor (NLE) serta media player tanpa black screen.',
     pill_4k: '4K 60fps & HDR',
     pill_lossless: 'Audio Lossless 320kbps',
     pill_nle: 'Universal Video Editor Ready',
@@ -170,7 +170,7 @@ const i18nData = {
   en: {
     // Brand & Header
     brand_title: 'Studio Download',
-    brand_version: 'v1.0',
+    brand_version: 'v2.0',
     made_by: 'Made by',
     support_creator: 'Support on Sociabuzz',
     check_updates: 'Check Updates',
@@ -185,10 +185,10 @@ const i18nData = {
     lang_badge: '🇺🇸 EN',
 
     // Hero Section
-    hero_eyebrow: 'YouTube & TikTok HD Media Extractor',
+    hero_eyebrow: 'YouTube, TikTok & Instagram HD Media Extractor',
     hero_title: 'Studio',
     hero_title_accent: 'Download',
-    hero_desc: 'High-fidelity YouTube & TikTok extraction engine supporting up to <strong>4K / HD (No Watermark)</strong> and audio <strong>AAC 44.1kHz / MP3 320kbps</strong>. Universal output compatible with all major video editors (NLE) and media players without black screen.',
+    hero_desc: 'High-fidelity YouTube, TikTok &amp; Instagram extraction engine supporting up to <strong>4K / HD (No Watermark)</strong> and audio <strong>AAC 44.1kHz / MP3 320kbps</strong>. Universal output compatible with all major video editors (NLE) and media players without black screen.',
     pill_4k: '4K 60fps & HDR',
     pill_lossless: 'Audio Lossless 320kbps',
     pill_nle: 'Universal Video Editor Ready',

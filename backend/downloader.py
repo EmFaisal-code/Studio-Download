@@ -1107,6 +1107,30 @@ class DownloadManager:
                     except Exception as retry_e:
                         ydl_err = retry_e
 
+                if not info and is_yt and (not cancel_ev or not cancel_ev.is_set()) and any(t in str(ydl_err).lower() for t in ("page needs to be reloaded", "requested format is not available", "sign in to confirm", "not a bot")):
+                    yt_fallback_attempts = []
+                    alt_opts = ydl_opts.copy()
+                    alt_opts.pop('impersonate', None)
+                    alt_args = dict(alt_opts.get('extractor_args') or {})
+                    alt_args['youtube'] = {'player_client': ['android_vr', 'tv_simply', 'web_safari', 'ios']}
+                    alt_opts['extractor_args'] = alt_args
+                    yt_fallback_attempts.append(alt_opts)
+
+                    if 'cookiefile' in ydl_opts or 'cookiesfrombrowser' in ydl_opts:
+                        nocookie_opts = alt_opts.copy()
+                        nocookie_opts.pop('cookiefile', None)
+                        nocookie_opts.pop('cookiesfrombrowser', None)
+                        yt_fallback_attempts.append(nocookie_opts)
+
+                    for attempt_opts in yt_fallback_attempts:
+                        try:
+                            with yt_dlp.YoutubeDL(attempt_opts) as fb_ydl:
+                                info = fb_ydl.extract_info(url, download=True)
+                            if info:
+                                break
+                        except Exception as fb_e:
+                            ydl_err = fb_e
+
                 if not info:
                     if not is_yt and (url.split('?')[0].lower().endswith(('.m3u8', '.ts')) or any(k in url.lower() for k in ('/hls/', '.m3u8', '/manifest/'))):
                         self._download_hls_fallback(task_id, url, options, out_dir, temp_dir, custom_headers, cancel_ev)
@@ -1540,6 +1564,8 @@ class DownloadManager:
                 clean_err = "CHROME_DPAPI_BLOCKED: Google Chrome versi terbaru di Windows memblokir pembacaan cookies langsung dari database (App-Bound DPAPI Encryption). Solusi: Gunakan opsi 'AUTO // File cookies.txt' di menu CONFIG dengan ekstensi 'Get cookies.txt LOCALLY'."
             elif "Could not copy" in clean_err and "cookie database" in clean_err:
                 clean_err = "BROWSER_LOCKED: Database cookie browser terkunci karena browser sedang berjalan di Windows. Tutup browser terlebih dahulu, atau gunakan opsi 'AUTO // File cookies.txt'."
+            elif "page needs to be reloaded" in clean_err.lower():
+                clean_err = "YOUTUBE_RELOAD_REQUIRED: YouTube menolak sesi halaman saat ini ('The page needs to be reloaded'). Silakan sinkronkan ulang cookies YouTube terbaru lewat ekstensi Chrome Studio Download di menu [CONFIG]."
             elif "Sign in to confirm you're not a bot" in clean_err or "not a bot" in clean_err:
                 clean_err = "BOT_CHECK_REQUIRED: YouTube mewajibkan autentikasi akun (Sign in to confirm you're not a bot). Silakan ekspor & pasang file cookies.txt terbaru di menu [CONFIG]."
             elif "Conversion failed" in clean_err and last_log:

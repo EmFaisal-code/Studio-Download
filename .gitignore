@@ -11,6 +11,13 @@ dist/
 StudioDownload-v1.0-Portable/
 StudioDownload-v1.0-Portable.zip
 
+# Rust / Tauri v2 build artifacts & staged sidecar binaries
+studio-download-rs/node_modules/
+studio-download-rs/src-tauri/target/
+studio-download-rs/src-tauri/bin/
+studio-download-rs/src-tauri/Extension/
+studio-download-rs/src-tauri/gen/
+
 
 # User local data & sensitive information
 cookies.txt
