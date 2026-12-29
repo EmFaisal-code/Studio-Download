@@ -116,9 +116,8 @@ document.addEventListener('DOMContentLoaded', () => {
   loadHistory();
   loadSettings();
   setupEventListeners();
-  checkUserProfile();
   loadExtensionInfo();
-  checkForUpdates(false);
+  setTimeout(() => checkForUpdates(false), 1200);
 
   // Check URL query parameters for stream auto-fill from extension
   try {
@@ -373,34 +372,20 @@ function setupEventListeners() {
     });
   }
 
-  // User Profile & Admin Dashboard
-  const userProfileBtn = document.getElementById('userProfileBtn');
-  if (userProfileBtn) {
-    userProfileBtn.addEventListener('click', openAdminDashboard);
-  }
-  const closeAdminDashboardBtn = document.getElementById('closeAdminDashboardBtn');
-  if (closeAdminDashboardBtn) {
-    closeAdminDashboardBtn.addEventListener('click', closeAdminDashboard);
-  }
-  const editProfileBtn = document.getElementById('editProfileBtn');
-  if (editProfileBtn) {
-    editProfileBtn.addEventListener('click', () => {
-      closeAdminDashboard();
-      openWhoAreYouModal(true);
+  // Minimum Free Disk Capacity quick presets
+  document.querySelectorAll('.disk-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = document.getElementById('minFreeDiskInput');
+      if (inp) {
+        inp.value = btn.dataset.mb || '300';
+        highlightDiskPresetButtons(inp.value);
+      }
     });
-  }
-  const whoAreYouForm = document.getElementById('whoAreYouForm');
-  if (whoAreYouForm) {
-    whoAreYouForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      handleWhoAreYouSubmit();
-    });
-  }
-  const submitWhoAreYouBtn = document.getElementById('submitWhoAreYouBtn');
-  if (submitWhoAreYouBtn) {
-    submitWhoAreYouBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      handleWhoAreYouSubmit();
+  });
+  const minFreeDiskInputEl = document.getElementById('minFreeDiskInput');
+  if (minFreeDiskInputEl) {
+    minFreeDiskInputEl.addEventListener('input', () => {
+      highlightDiskPresetButtons(minFreeDiskInputEl.value);
     });
   }
 
@@ -418,13 +403,28 @@ function setupEventListeners() {
     openBrowserExtensionsPageBtn.addEventListener('click', handleCopyBrowserExtUrl);
   }
 
-  // Update Check & Remote Sync Listeners
+  // Update Check & GitHub Installer Listeners
   const checkUpdateBtn = document.getElementById('checkUpdateBtn');
   if (checkUpdateBtn) {
     checkUpdateBtn.addEventListener('click', (e) => {
       e.preventDefault();
       checkForUpdates(true);
     });
+  }
+  const bannerInstallUpdateBtn = document.getElementById('bannerInstallUpdateBtn');
+  if (bannerInstallUpdateBtn) {
+    bannerInstallUpdateBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (window._latestUpdateInfo) {
+        displayUpdateModal(window._latestUpdateInfo);
+      } else {
+        checkForUpdates(true);
+      }
+    });
+  }
+  const installUpdateBtn = document.getElementById('installUpdateBtn');
+  if (installUpdateBtn) {
+    installUpdateBtn.addEventListener('click', handleInstallUpdate);
   }
   const closeUpdateModalBtn = document.getElementById('closeUpdateModalBtn');
   if (closeUpdateModalBtn) {
@@ -516,6 +516,8 @@ function initWebSocket() {
         window._lastRemoteStreamUrl = (msg.url || '').trim();
         showToast(`Menerima stream dari browser: ${msg.title || 'Video'}`, 'info');
         analyzeVideo();
+      } else if (msg.type === 'app_update' && msg.data) {
+        renderAppUpdateProgress(msg.data);
       }
     } catch (e) {
       console.error('[IPC] Error parsing WS message:', e);
@@ -2665,6 +2667,15 @@ async function loadSettings() {
     if (speedLimitSelect && settings.download_speed_limit !== undefined) {
       speedLimitSelect.value = String(settings.download_speed_limit);
     }
+    const minFreeDiskInput = document.getElementById('minFreeDiskInput');
+    if (minFreeDiskInput && settings.min_free_disk_mb !== undefined) {
+      minFreeDiskInput.value = String(settings.min_free_disk_mb);
+      highlightDiskPresetButtons(settings.min_free_disk_mb);
+    }
+    const diskFreeBadge = document.getElementById('currentDiskFreeBadge');
+    if (diskFreeBadge && settings.download_dir_free_formatted) {
+      diskFreeBadge.textContent = `Tersedia: ${settings.download_dir_free_formatted}`;
+    }
     if (window.i18n) {
       const storedLang = localStorage.getItem('studio_download_lang');
       const activeLang = storedLang || settings.language || 'id';
@@ -2802,6 +2813,9 @@ async function handleSaveSettings() {
   const selectedLang = languageSelect ? languageSelect.value : (window.i18n ? window.i18n.getLanguage() : 'id');
   const maxConcurrent = maxConcurrentSelect ? parseInt(maxConcurrentSelect.value, 10) : 2;
   const speedLimit = speedLimitSelect ? parseInt(speedLimitSelect.value, 10) : 0;
+  const minFreeDiskInput = document.getElementById('minFreeDiskInput');
+  const parsedMinDisk = minFreeDiskInput ? parseInt(minFreeDiskInput.value, 10) : 300;
+  const minFreeDiskMb = Number.isFinite(parsedMinDisk) && parsedMinDisk >= 0 ? Math.min(parsedMinDisk, 1048576) : 300;
 
   try {
     const res = await fetch('/api/settings', {
@@ -2815,7 +2829,8 @@ async function handleSaveSettings() {
         theme: theme,
         language: selectedLang,
         max_concurrent_downloads: maxConcurrent,
-        download_speed_limit: speedLimit
+        download_speed_limit: speedLimit,
+        min_free_disk_mb: minFreeDiskMb
       })
     });
 
@@ -2871,170 +2886,11 @@ function showToast(message, type = 'info') {
   }, 4000);
 }
 
-// --- User Profile & Onboarding Controller ("Who are you?") ---
-async function checkUserProfile() {
-  try {
-    const res = await fetch('/api/user/current');
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.registered && data.profile && data.profile.username) {
-      updateUserBadge(data.profile);
-    } else {
-      openWhoAreYouModal(false);
-    }
-  } catch (err) {
-    console.warn('Failed to check user profile:', err);
-  }
-}
-
-function updateUserBadge(profile) {
-  window._currentUserProfile = profile;
-  const userBadgeNormal = document.getElementById('userBadgeNormal');
-  const userBadgeDev = document.getElementById('userBadgeDev');
-  if (userBadgeNormal && profile && profile.username) {
-    userBadgeNormal.textContent = profile.username;
-  }
-  if (userBadgeDev && profile && profile.username) {
-    const cleanHandle = profile.username.replace(/[^a-zA-Z0-9_]/g, '').toUpperCase().slice(0, 10);
-    userBadgeDev.textContent = `USR:${cleanHandle || 'READY'}`;
-  }
-}
-
-function openWhoAreYouModal(isEditing = false) {
-  const modal = document.getElementById('whoAreYouModal');
-  if (!modal) return;
-  const inputName = document.getElementById('onboardingUsername');
-  const inputRole = document.getElementById('onboardingRole');
-  const inputContact = document.getElementById('onboardingContact');
-
-  if (isEditing && window._currentUserProfile) {
-    if (inputName) inputName.value = window._currentUserProfile.username || '';
-    if (inputRole) {
-      const r = window._currentUserProfile.role || '';
-      let matched = false;
-      for (let i = 0; i < inputRole.options.length; i++) {
-        if (inputRole.options[i].value === r || (r.includes('Editor') && inputRole.options[i].value.includes('Editor')) || (r.includes('Creator') && inputRole.options[i].value.includes('Creator')) || (r.includes('Student') && inputRole.options[i].value.includes('Student')) || (r.includes('Developer') && inputRole.options[i].value.includes('Developer')) || (r.includes('Media') && inputRole.options[i].value.includes('Media'))) {
-          inputRole.selectedIndex = i;
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) inputRole.value = r || 'Video Editor (Universal)';
-    }
-    if (inputContact) inputContact.value = window._currentUserProfile.contact || '';
-  }
-
-  modal.style.display = 'flex';
-  if (inputName) {
-    setTimeout(() => inputName.focus(), 150);
-  }
-}
-
-function closeWhoAreYouModal() {
-  const modal = document.getElementById('whoAreYouModal');
-  if (modal) modal.style.display = 'none';
-}
-
-async function handleWhoAreYouSubmit() {
-  const inputName = document.getElementById('onboardingUsername');
-  const inputRole = document.getElementById('onboardingRole');
-  const inputContact = document.getElementById('onboardingContact');
-
-  const username = inputName ? inputName.value.trim() : '';
-  if (!username) {
-    showToast('Silakan masukkan nama atau username Anda.', 'error');
-    if (inputName) inputName.focus();
-    return;
-  }
-
-  const role = inputRole ? inputRole.value : 'Video Editor (Universal)';
-  const contact = inputContact ? inputContact.value.trim() : '';
-
-  try {
-    const res = await fetch('/api/user/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, role, contact })
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      updateUserBadge(data.profile);
-      closeWhoAreYouModal();
-      showToast(`👋 Selamat datang di Studio Download, ${username}!`, 'success');
-    } else {
-      showToast('Gagal menyimpan identitas profil.', 'error');
-    }
-  } catch (err) {
-    showToast('Terjadi kesalahan saat pendaftaran: ' + err.message, 'error');
-  }
-}
-
-// --- Admin Dashboard Controller ---
-async function openAdminDashboard() {
-  const modal = document.getElementById('adminDashboardModal');
-  if (!modal) return;
-  modal.style.display = 'flex';
-
-  try {
-    const res = await fetch('/api/admin/users');
-    if (!res.ok) return;
-    const data = await res.json();
-
-    const nameEl = document.getElementById('adminCurrentUsername');
-    const roleEl = document.getElementById('adminCurrentRole');
-    const idEl = document.getElementById('adminCurrentUserId');
-    const contactEl = document.getElementById('adminCurrentContact');
-    const totalUsersEl = document.getElementById('adminStatTotalUsers');
-    const totalDlEl = document.getElementById('adminStatTotalDownloads');
-    const userCountBadge = document.getElementById('adminUserCountBadge');
-    const listContainer = document.getElementById('adminUserListContainer');
-
-    const cur = data.current_user || window._currentUserProfile || {};
-    if (nameEl) nameEl.textContent = cur.username || 'Pengguna Studio';
-    if (roleEl) roleEl.textContent = cur.role || 'Editor';
-    if (idEl) idEl.textContent = cur.user_id || 'ID: local';
-    if (contactEl) {
-      if (cur.contact) {
-        contactEl.style.display = 'block';
-        contactEl.textContent = `Kontak: ${cur.contact}`;
-      } else {
-        contactEl.style.display = 'none';
-      }
-    }
-
-    if (totalUsersEl) totalUsersEl.textContent = data.total_users || 1;
-    if (totalDlEl) totalDlEl.textContent = data.total_downloads || 0;
-    if (userCountBadge) userCountBadge.textContent = `${data.total_users || 1} USER`;
-
-    if (listContainer) {
-      listContainer.innerHTML = '';
-      const users = data.users || [];
-      if (users.length === 0 && cur.username) {
-        users.push(cur);
-      }
-      users.forEach(u => {
-        const item = document.createElement('div');
-        item.className = 'admin-user-item';
-        const regDate = u.registered_at ? new Date(u.registered_at).toLocaleDateString() : 'Hari ini';
-        item.innerHTML = `
-          <div>
-            <div class="admin-user-item-name">${escapeHtml(u.username || 'Anonymous')}</div>
-            <div class="admin-user-item-role">${escapeHtml(u.role || 'User')} • <span style="color:var(--text-faint)">${escapeHtml(u.user_id || '')}</span></div>
-          </div>
-          <div class="admin-user-item-date">${regDate}</div>
-        `;
-        listContainer.appendChild(item);
-      });
-    }
-  } catch (err) {
-    console.warn('Failed to load admin stats:', err);
-  }
-}
-
-function closeAdminDashboard() {
-  const modal = document.getElementById('adminDashboardModal');
-  if (modal) modal.style.display = 'none';
+function highlightDiskPresetButtons(val) {
+  const target = String(val ?? '');
+  document.querySelectorAll('.disk-preset-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mb === target);
+  });
 }
 
 // --- Extension Settings Actions ---
@@ -3099,37 +2955,64 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// --- Remote Sync & Version Management (Integrated with Admin Dashboard) ---
+// --- GitHub Releases Auto-Check & 1-Click Installer ---
+let updatePollTimer = null;
+
 async function checkForUpdates(isManual = false) {
+  const modal = document.getElementById('updateModal');
+  const loading = document.getElementById('updateLoadingState');
+  const result = document.getElementById('updateResultState');
+
+  if (isManual && modal && loading && result) {
+    modal.style.display = 'flex';
+    loading.style.display = 'block';
+    result.style.display = 'none';
+  }
+
   try {
     const res = await fetch('/api/app/check_update');
     if (!res.ok) {
-      if (isManual) showToast('Gagal terhubung ke server pembaruan.', 'error');
+      if (isManual) {
+        closeUpdateModal();
+        showToast('Gagal memeriksa pembaruan dari GitHub.', 'error');
+      }
       return;
     }
     const data = await res.json();
-    
-    // 1. Sync broadcast announcement from admin dashboard
+    window._latestUpdateInfo = data;
+
+    // Highlight footer button & show top banner when a newer GitHub release is available
+    const updateDot = document.getElementById('updateAvailableDot');
+    const checkBtnLabel = document.getElementById('checkUpdateBtnLabel');
     const banner = document.getElementById('announcementBanner');
     const textEl = document.getElementById('announcementText');
-    if (banner && textEl) {
-      const dismissed = localStorage.getItem('dismissed_announcement');
-      const currentAnn = (data.announcement || '').trim();
-      if (currentAnn && currentAnn !== dismissed) {
-        textEl.textContent = currentAnn;
-        banner.style.display = 'block';
-      } else {
-        banner.style.display = 'none';
+    const bannerActionBtn = document.getElementById('bannerInstallUpdateBtn');
+
+    if (data.has_update) {
+      if (updateDot) updateDot.style.display = 'inline-block';
+      if (checkBtnLabel) checkBtnLabel.textContent = `Update v${data.latest_version}`;
+      if (banner && textEl) {
+        const dismissedVer = localStorage.getItem('dismissed_update_version');
+        if (dismissedVer !== data.latest_version) {
+          textEl.textContent = `Pembaruan tersedia di GitHub: Studio Download v${data.latest_version} (terpasang v${data.current_version})`;
+          if (bannerActionBtn) bannerActionBtn.style.display = 'inline-flex';
+          banner.style.display = 'block';
+        }
       }
+    } else {
+      if (updateDot) updateDot.style.display = 'none';
+      if (banner) banner.style.display = 'none';
     }
 
-    // 2. If manual check or forced update, show modal
-    if (isManual || data.force_update) {
+    if (isManual) {
       displayUpdateModal(data);
     }
   } catch (err) {
-    console.warn('Update check failed:', err);
-    if (isManual) showToast('Tidak dapat memeriksa pembaruan saat ini.', 'error');
+    console.warn('GitHub update check failed:', err);
+    if (isManual) {
+      closeUpdateModal();
+      showToast('Tidak dapat terhubung ke GitHub Releases saat ini.', 'error');
+    }
   }
 }
 
@@ -3145,62 +3028,200 @@ function displayUpdateModal(data) {
 
   const title = document.getElementById('updateStatusTitle');
   const compare = document.getElementById('updateVersionCompare');
+  const assetMeta = document.getElementById('updateAssetMeta');
   const notesContainer = document.getElementById('updateNotesContainer');
   const notesContent = document.getElementById('updateNotesContent');
   const icon = document.getElementById('updateStatusIcon');
   const downloadBtn = document.getElementById('downloadUpdateBtn');
+  const installBtn = document.getElementById('installUpdateBtn');
+  const installBtnLabel = document.getElementById('installUpdateBtnLabel');
+  const progressBox = document.getElementById('updateInstallProgressBox');
+
+  if (progressBox) progressBox.style.display = 'none';
+  if (installBtn) installBtn.disabled = false;
 
   const t = (k, def) => window.i18n ? window.i18n.t(k, def) : def;
 
+  if (data.error) {
+    if (icon) {
+      icon.textContent = '⚠';
+      icon.style.background = 'rgba(244, 63, 94, 0.15)';
+      icon.style.border = '1px solid rgba(244, 63, 94, 0.35)';
+    }
+    if (title) title.textContent = 'Gagal Memeriksa GitHub';
+    if (compare) compare.textContent = `Studio Download v${data.current_version}`;
+    if (assetMeta) assetMeta.style.display = 'none';
+    if (notesContainer) notesContainer.style.display = 'block';
+    if (notesContent) notesContent.textContent = data.error;
+    if (downloadBtn) {
+      downloadBtn.href = data.release_url || 'https://github.com/EmFaisal-code/Studio-Download/releases';
+      downloadBtn.style.display = 'inline-flex';
+    }
+    if (installBtn) installBtn.style.display = 'none';
+    return;
+  }
+
   if (data.has_update) {
     if (icon) {
-      icon.innerHTML = '⚡';
+      icon.textContent = '⚡';
       icon.style.background = 'rgba(251, 191, 36, 0.15)';
       icon.style.border = '1px solid rgba(251, 191, 36, 0.3)';
     }
-    if (title) title.textContent = data.force_update ? t('update_mandatory_title', 'Pembaruan Wajib Tersedia') : t('update_available_title', 'Pembaruan Tersedia!');
+    if (title) title.textContent = t('update_available_title', 'Pembaruan Tersedia!');
     if (compare) compare.textContent = `v${data.current_version}  →  v${data.latest_version}`;
-    
+    if (assetMeta) {
+      const pubDate = data.published_at ? new Date(data.published_at).toLocaleDateString() : '';
+      const metaParts = [];
+      if (data.installer_name) metaParts.push(data.installer_name);
+      if (data.installer_size_formatted) metaParts.push(data.installer_size_formatted);
+      if (pubDate) metaParts.push(pubDate);
+      if (metaParts.length > 0) {
+        assetMeta.textContent = metaParts.join(' • ');
+        assetMeta.style.display = 'block';
+      } else {
+        assetMeta.style.display = 'none';
+      }
+    }
+
     if (notesContent) {
-      notesContent.textContent = data.update_message || t('update_default_notes', 'Peningkatan performa ekstraksi video & penyempurnaan UI.');
+      notesContent.textContent = data.update_message || t('update_default_notes', 'Peningkatan performa, perbaikan bug, & fitur terbaru tersedia di GitHub Releases.');
     }
     if (notesContainer) notesContainer.style.display = 'block';
-    
+
     if (downloadBtn) {
-      downloadBtn.href = data.download_url || 'https://github.com/EmFaisal-code/Studio-Download/releases';
+      downloadBtn.href = data.release_url || data.download_url || 'https://github.com/EmFaisal-code/Studio-Download/releases';
       downloadBtn.style.display = 'inline-flex';
     }
+    if (installBtn) {
+      if (data.installer_url) {
+        installBtn.style.display = 'inline-flex';
+        if (installBtnLabel) {
+          installBtnLabel.textContent = data.installer_size_formatted
+            ? `Unduh & Install (${data.installer_size_formatted})`
+            : t('update_install_btn', 'Unduh & Install');
+        }
+      } else {
+        installBtn.style.display = 'none';
+      }
+    }
   } else {
-    // Up to date
     if (icon) {
-      icon.innerHTML = '✓';
+      icon.textContent = '✓';
       icon.style.background = 'rgba(52, 211, 153, 0.15)';
       icon.style.border = '1px solid rgba(52, 211, 153, 0.3)';
     }
     if (title) title.textContent = t('update_latest_title', 'Aplikasi Sudah Versi Terbaru');
     if (compare) compare.textContent = `Studio Download v${data.current_version}`;
+    if (assetMeta) assetMeta.style.display = 'none';
     if (notesContainer) {
       notesContainer.style.display = 'block';
       if (notesContent) {
-        notesContent.textContent = data.update_message || t('update_latest_desc', 'Anda menggunakan versi paling mutakhir dari Studio Download.');
+        notesContent.textContent = data.update_message || t('update_latest_desc', 'Anda menggunakan versi paling mutakhir dari Studio Download di GitHub.');
       }
     }
-    if (downloadBtn) downloadBtn.style.display = 'none';
+    if (downloadBtn) {
+      downloadBtn.href = data.release_url || 'https://github.com/EmFaisal-code/Studio-Download/releases';
+      downloadBtn.style.display = 'inline-flex';
+    }
+    if (installBtn) installBtn.style.display = 'none';
+  }
+}
+
+async function handleInstallUpdate() {
+  const info = window._latestUpdateInfo;
+  if (!info || !info.installer_url) {
+    showToast('File installer Windows tidak ditemukan pada rilis GitHub ini.', 'error');
+    return;
+  }
+
+  const installBtn = document.getElementById('installUpdateBtn');
+  const progressBox = document.getElementById('updateInstallProgressBox');
+  if (installBtn) installBtn.disabled = true;
+  if (progressBox) progressBox.style.display = 'block';
+
+  try {
+    const res = await fetch('/api/app/install_update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        installer_url: info.installer_url,
+        installer_name: info.installer_name || ''
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || 'Gagal memulai unduhan pembaruan.');
+    }
+    renderAppUpdateProgress(data);
+
+    // Lightweight fallback poll in case WebSocket reconnects during update
+    if (updatePollTimer) clearInterval(updatePollTimer);
+    updatePollTimer = setInterval(async () => {
+      try {
+        const sr = await fetch('/api/app/update_status');
+        if (!sr.ok) return;
+        const st = await sr.json();
+        renderAppUpdateProgress(st);
+        if (st.status === 'launching' || st.status === 'error' || st.status === 'idle') {
+          clearInterval(updatePollTimer);
+          updatePollTimer = null;
+        }
+      } catch (e) {}
+    }, 800);
+  } catch (err) {
+    if (installBtn) installBtn.disabled = false;
+    showToast(err.message || 'Gagal memulai instalasi pembaruan.', 'error');
+  }
+}
+
+function renderAppUpdateProgress(st) {
+  const progressBox = document.getElementById('updateInstallProgressBox');
+  const msgEl = document.getElementById('updateProgressMsg');
+  const pctEl = document.getElementById('updateProgressPct');
+  const fillEl = document.getElementById('updateProgressFill');
+  const sizeEl = document.getElementById('updateProgressSize');
+  const spdEl = document.getElementById('updateProgressSpeed');
+  const installBtn = document.getElementById('installUpdateBtn');
+
+  if (!st || st.status === 'idle') return;
+  if (progressBox) progressBox.style.display = 'block';
+
+  const pct = Math.max(0, Math.min(100, Number(st.progress) || 0));
+  if (fillEl) fillEl.style.width = `${pct}%`;
+  if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+  if (sizeEl) sizeEl.textContent = `${st.downloaded || '0 MB'} / ${st.total || '--'}`;
+  if (spdEl) spdEl.textContent = st.speed || '';
+
+  if (st.status === 'error') {
+    if (msgEl) msgEl.textContent = st.error || st.message || 'Gagal mengunduh pembaruan.';
+    if (fillEl) fillEl.style.background = 'var(--accent-danger)';
+    if (installBtn) installBtn.disabled = false;
+    showToast(st.error || 'Gagal mengunduh pembaruan.', 'error');
+  } else if (st.status === 'launching') {
+    if (msgEl) msgEl.textContent = st.message || 'Membuka installer Windows...';
+    if (fillEl) fillEl.style.background = 'var(--syntax-string)';
+    showToast('Installer dibuka! Aplikasi akan menutup otomatis untuk melanjutkan instalasi.', 'success');
+  } else {
+    if (msgEl) msgEl.textContent = st.message || 'Mengunduh installer dari GitHub...';
+    if (fillEl) fillEl.style.background = 'var(--accent-contrast)';
   }
 }
 
 function closeUpdateModal() {
   const modal = document.getElementById('updateModal');
   if (modal) modal.style.display = 'none';
+  if (updatePollTimer) {
+    clearInterval(updatePollTimer);
+    updatePollTimer = null;
+  }
 }
 
 function closeAnnouncementBanner() {
   const banner = document.getElementById('announcementBanner');
-  const textEl = document.getElementById('announcementText');
   if (banner) {
     banner.style.display = 'none';
-    if (textEl && textEl.textContent) {
-      localStorage.setItem('dismissed_announcement', textEl.textContent.trim());
+    if (window._latestUpdateInfo && window._latestUpdateInfo.latest_version) {
+      localStorage.setItem('dismissed_update_version', window._latestUpdateInfo.latest_version);
     }
   }
 }

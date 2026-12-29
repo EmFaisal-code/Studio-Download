@@ -5144,3 +5144,154 @@ textarea:focus-visible,
   }
 }
 
+/* ==========================================================================
+   v2.1 — USER DISK CAPACITY SETTING, GITHUB UPDATER UI & GPL-3.0 FOOTER TAG
+   ========================================================================== */
+
+.disk-free-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.disk-capacity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.disk-capacity-row .input-field {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.disk-unit-pill {
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--studio-hairline);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.disk-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.disk-preset-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-hairline);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.disk-preset-btn:hover {
+  border-color: var(--studio-accent-solid);
+  color: var(--text-primary);
+}
+
+.disk-preset-btn.active {
+  border-color: var(--studio-accent-solid);
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.footer-license-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  border: 1px solid var(--studio-hairline);
+  padding: 1px 6px;
+  border-radius: 5px;
+  text-decoration: none;
+  margin-left: 4px;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.footer-license-tag:hover {
+  color: var(--text-primary);
+  border-color: var(--studio-hairline-strong);
+}
+
+.update-available-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
+  margin-left: 3px;
+}
+
+.update-banner-action {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fef08a;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, transform 0.14s var(--studio-ease);
+}
+
+.update-banner-action:hover {
+  background: rgba(251, 191, 36, 0.3);
+  transform: translateY(-1px);
+}
+
+.update-install-progress-box {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--studio-hairline);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.1rem;
+}
+
+.update-progress-header,
+.update-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-progress-header {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+[data-theme="modern-yellow"] .disk-free-badge,
+[data-theme="cyber-yellow"] .disk-free-badge,
+[data-theme="modern-yellow"] .disk-preset-btn.active,
+[data-theme="cyber-yellow"] .disk-preset-btn.active {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+[data-theme="modern-yellow"] .update-banner-action,
+[data-theme="cyber-yellow"] .update-banner-action {
+  background: #f59e0b;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+

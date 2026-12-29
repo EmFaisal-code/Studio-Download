@@ -1,4 +1,3 @@
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
@@ -6,28 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserProfile {
-    pub user_id: String,
-    pub username: String,
-    pub role: String,
-    #[serde(default)]
-    pub contact: String,
-    #[serde(default)]
-    pub registered_at: String,
-    #[serde(default = "default_version")]
-    pub app_version: String,
-    #[serde(default)]
-    pub platform: String,
-    #[serde(default)]
-    pub last_active: String,
-    #[serde(default)]
-    pub is_guest: bool,
-}
-
-fn default_version() -> String {
-    "v2.0-rust".to_string()
-}
+pub const DEFAULT_MIN_FREE_DISK_MB: u64 = 300;
+pub const MAX_MIN_FREE_DISK_MB: u64 = 1_048_576; // 1 TB cap
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -54,10 +33,8 @@ pub struct AppSettings {
     pub max_concurrent_downloads: usize,
     #[serde(default)]
     pub download_speed_limit: u64,
-    #[serde(default)]
-    pub user_profile: Option<UserProfile>,
-    #[serde(default)]
-    pub onboarding_completed: bool,
+    #[serde(default = "default_min_free_disk_mb")]
+    pub min_free_disk_mb: u64,
 }
 
 fn default_true() -> bool {
@@ -81,6 +58,9 @@ fn default_lang() -> String {
 fn default_concurrent() -> usize {
     2
 }
+fn default_min_free_disk_mb() -> u64 {
+    DEFAULT_MIN_FREE_DISK_MB
+}
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct SettingsPatch {
@@ -96,8 +76,7 @@ pub struct SettingsPatch {
     pub language: Option<String>,
     pub max_concurrent_downloads: Option<usize>,
     pub download_speed_limit: Option<u64>,
-    pub user_profile: Option<UserProfile>,
-    pub onboarding_completed: Option<bool>,
+    pub min_free_disk_mb: Option<u64>,
 }
 
 pub fn atomic_write_json<T: Serialize>(target: &Path, data: &T) -> Result<(), String> {
@@ -239,7 +218,6 @@ pub fn find_ytdlp_bin(app_dir: &Path) -> String {
         return p.to_string_lossy().to_string();
     }
     for fallback in [
-        r"C:\Users\faisa\Python313\Scripts\yt-dlp.exe",
         r"C:\Program Files\yt-dlp\yt-dlp.exe",
     ] {
         if Path::new(fallback).exists() {
@@ -295,18 +273,15 @@ pub fn find_node_bin() -> Option<String> {
 pub struct ConfigStore {
     pub app_dir: PathBuf,
     settings_path: PathBuf,
-    users_path: PathBuf,
     lock: Arc<RwLock<()>>,
 }
 
 impl ConfigStore {
     pub fn new(app_dir: PathBuf) -> Self {
         let settings_path = app_dir.join("settings.json");
-        let users_path = app_dir.join("users.json");
         Self {
             app_dir,
             settings_path,
-            users_path,
             lock: Arc::new(RwLock::new(())),
         }
     }
@@ -334,8 +309,7 @@ impl ConfigStore {
             language: "id".to_string(),
             max_concurrent_downloads: 2,
             download_speed_limit: 0,
-            user_profile: None,
-            onboarding_completed: false,
+            min_free_disk_mb: DEFAULT_MIN_FREE_DISK_MB,
         }
     }
 
@@ -349,6 +323,13 @@ impl ConfigStore {
                 .unwrap_or_else(|_| self.default_settings()),
             Err(_) => self.default_settings(),
         }
+    }
+
+    pub fn min_free_disk_bytes(&self) -> u64 {
+        self.get_settings()
+            .min_free_disk_mb
+            .min(MAX_MIN_FREE_DISK_MB)
+            .saturating_mul(1024 * 1024)
     }
 
     pub fn update_settings(&self, patch: SettingsPatch) -> AppSettings {
@@ -398,86 +379,13 @@ impl ConfigStore {
         if let Some(v) = patch.download_speed_limit {
             current.download_speed_limit = v;
         }
-        if let Some(v) = patch.user_profile {
-            current.user_profile = Some(v);
-        }
-        if let Some(v) = patch.onboarding_completed {
-            current.onboarding_completed = v;
+        if let Some(v) = patch.min_free_disk_mb {
+            current.min_free_disk_mb = v.min(MAX_MIN_FREE_DISK_MB);
         }
 
         let _ = fs::create_dir_all(&current.download_dir);
         let _ = atomic_write_json(&self.settings_path, &current);
         current
-    }
-
-    pub fn get_users_registry(&self) -> Vec<UserProfile> {
-        let _guard = self.lock.read().unwrap_or_else(|e| e.into_inner());
-        if !self.users_path.exists() {
-            return vec![];
-        }
-        fs::read_to_string(&self.users_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<UserProfile>>(&s).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save_user_to_registry(&self, profile: UserProfile) -> Vec<UserProfile> {
-        let _guard = self.lock.write().unwrap_or_else(|e| e.into_inner());
-        let mut users = if self.users_path.exists() {
-            fs::read_to_string(&self.users_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<Vec<UserProfile>>(&s).ok())
-                .unwrap_or_default()
-        } else {
-            vec![]
-        };
-
-        if let Some(existing) = users
-            .iter_mut()
-            .find(|u| u.user_id == profile.user_id || u.username == profile.username)
-        {
-            *existing = profile;
-        } else {
-            users.push(profile);
-        }
-        let _ = atomic_write_json(&self.users_path, &users);
-        users
-    }
-
-    pub fn register_user(&self, username: &str, role: Option<String>, contact: Option<String>) -> UserProfile {
-        let settings = self.get_settings();
-        let existing = settings.user_profile;
-        let now_iso = Local::now().to_rfc3339();
-        let user_id = existing
-            .as_ref()
-            .map(|p| p.user_id.clone())
-            .filter(|id| !id.is_empty() && id != "guest_session")
-            .unwrap_or_else(|| format!("usr_{}", &Uuid::new_v4().simple().to_string()[..8]));
-        let registered_at = existing
-            .as_ref()
-            .map(|p| p.registered_at.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| now_iso.clone());
-
-        let profile = UserProfile {
-            user_id,
-            username: username.trim().to_string(),
-            role: role.unwrap_or_else(|| "Editor / Creator".to_string()),
-            contact: contact.unwrap_or_default().trim().to_string(),
-            registered_at,
-            app_version: "v2.0-rust".to_string(),
-            platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-            last_active: now_iso,
-            is_guest: false,
-        };
-
-        self.update_settings(SettingsPatch {
-            user_profile: Some(profile.clone()),
-            onboarding_completed: Some(true),
-            ..Default::default()
-        });
-        self.save_user_to_registry(profile.clone());
-        profile
     }
 
     pub fn cookie_file_path(&self) -> PathBuf {

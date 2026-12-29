@@ -17,7 +17,7 @@ for _stream in (sys.stdout, sys.stderr):
         except Exception:
             pass
 
-from backend.config import get_settings, get_ydl_cookie_opts, get_bundle_dir
+from backend.config import get_settings, get_ydl_cookie_opts, get_bundle_dir, get_min_free_disk_bytes
 from backend.history import add_history_entry, update_history_entry
 from backend.parser import (
     format_bytes, format_duration, format_time_label, parse_time_str,
@@ -789,14 +789,16 @@ class DownloadManager:
                     bitrate_bps = 20_000_000 if h >= 2160 else (12_000_000 if h >= 1440 else 5_000_000)
                 approx_bytes = int(dur_s * bitrate_bps / 8)
 
-            # Pre-flight check: ensure target out_dir has space for at least the final file
+            # Pre-flight check: ensure target out_dir respects user's min_free_disk_mb + estimated file size
             out_free = shutil.disk_usage(out_dir).free
-            if approx_bytes > 0 and out_free < int(approx_bytes * 1.05):
+            min_free_bytes = get_min_free_disk_bytes()
+            pre_flight_required = max(int(approx_bytes * 1.05) if approx_bytes > 0 else 0, min_free_bytes)
+            if pre_flight_required > 0 and out_free < pre_flight_required:
                 drive_name = Path(out_dir).drive or out_dir
                 raise RuntimeError(
                     f"DISK_FULL: Ruang kosong pada drive {drive_name} tidak mencukupi. "
-                    f"Tersisa {format_bytes(out_free)}, dibutuhkan minimal {format_bytes(int(approx_bytes * 1.05))}. "
-                    f"Silakan kosongkan ruang disk atau ubah Download Directory di menu [CONFIG] Settings."
+                    f"Tersisa {format_bytes(out_free)}, dibutuhkan minimal {format_bytes(pre_flight_required)}. "
+                    f"Silakan kosongkan ruang disk atau sesuaikan Batas Minimum Kapasitas Disk di [CONFIG] Settings."
                 )
 
             # Automatically pick optimal temporary directory (routes to high-capacity secondary drive if target drive is tight)
@@ -1193,7 +1195,8 @@ class DownloadManager:
                 bitrate_mbps = get_prores_bitrate_mbps(height, 30)
                 est_bytes = int(dur_sec * (bitrate_mbps * 125000) * 1.1) if dur_sec > 0 else (15 * 1024**3)
                 drive_name = get_drive_name(temp_dir)
-                needed_free = est_bytes + MIN_SYSTEM_HEADROOM_BYTES
+                min_headroom = get_min_free_disk_bytes()
+                needed_free = est_bytes + min_headroom
 
                 log_conversion_audit(task_id, "PRE_CHECK", "Checking disk space before ProRes 422 transcode", {
                     "drive": drive_name,
@@ -1242,7 +1245,8 @@ class DownloadManager:
                     })
 
                     resume_ev = register_low_disk_paused_conversion(
-                        task_id, temp_dir, needed_free, None, checkpoint
+                        task_id, temp_dir, needed_free, None, checkpoint,
+                        base_required_bytes=est_bytes
                     )
 
                     while not resume_ev.is_set():
@@ -1347,9 +1351,10 @@ class DownloadManager:
                             cur_free = get_path_disk_free(temp_dir)
                             ratio_done = (cur_sec / dur_sec) if dur_sec > 0 else 0.5
                             est_remaining = int(est_bytes * max(0.05, 1.0 - ratio_done))
-                            required_remaining_free = est_remaining + MIN_SYSTEM_HEADROOM_BYTES
+                            cur_min_headroom = get_min_free_disk_bytes()
+                            required_remaining_free = est_remaining + cur_min_headroom
 
-                            if cur_free < required_remaining_free or cur_free < MIN_SYSTEM_HEADROOM_BYTES:
+                            if cur_free < required_remaining_free or (cur_min_headroom > 0 and cur_free < cur_min_headroom):
                                 # SUSPEND CONVERSION!
                                 suspend_process(proc.pid)
                                 pct = min(99.0, max(0.5, (cur_sec / dur_sec) * 100.0)) if dur_sec > 0 else 50.0
@@ -1394,7 +1399,8 @@ class DownloadManager:
                                 })
 
                                 resume_ev = register_low_disk_paused_conversion(
-                                    task_id, temp_dir, required_remaining_free, proc, checkpoint
+                                    task_id, temp_dir, required_remaining_free, proc, checkpoint,
+                                    base_required_bytes=est_remaining
                                 )
 
                                 while not resume_ev.is_set():

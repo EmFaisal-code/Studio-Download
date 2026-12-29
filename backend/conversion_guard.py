@@ -6,7 +6,7 @@ import logging
 import threading
 import subprocess
 from pathlib import Path
-from backend.config import get_app_dir
+from backend.config import get_app_dir, get_min_free_disk_bytes
 
 logger = logging.getLogger("studio_download.conversion_guard")
 
@@ -139,7 +139,8 @@ def register_low_disk_paused_conversion(
     required_bytes: int,
     proc: subprocess.Popen | None,
     checkpoint: dict,
-    resume_callback: callable = None
+    resume_callback: callable = None,
+    base_required_bytes: int | None = None,
 ) -> threading.Event:
     """
     Registers a conversion task that was stopped because of low disk space.
@@ -153,6 +154,7 @@ def register_low_disk_paused_conversion(
         "target_dir": target_dir,
         "drive": drive,
         "required_bytes": required_bytes,
+        "base_required_bytes": base_required_bytes,
         "proc": proc,
         "pid": proc.pid if proc else None,
         "checkpoint": checkpoint,
@@ -188,12 +190,15 @@ def trigger_resume_for_task(task_id: str, is_manual: bool = False) -> tuple[bool
 
         target_dir = record["target_dir"]
         required_bytes = record["required_bytes"]
+        base_required = record.get("base_required_bytes")
         free_bytes = get_path_disk_free(target_dir)
         drive = record["drive"]
 
-    # Minimum threshold: required_bytes already includes safety headroom from callers;
-    # enforce a floor of MIN_SYSTEM_HEADROOM_BYTES without double-adding it.
-    needed_threshold = max(int(required_bytes or 0), MIN_SYSTEM_HEADROOM_BYTES)
+    min_headroom = get_min_free_disk_bytes()
+    if base_required is not None:
+        needed_threshold = int(base_required) + min_headroom
+    else:
+        needed_threshold = max(int(required_bytes or 0), min_headroom)
 
     if free_bytes >= needed_threshold:
         with _guard_lock:

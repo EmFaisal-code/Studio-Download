@@ -1,4 +1,5 @@
 use crate::config::{resolve_extension_dir, ConfigStore, SettingsPatch};
+use crate::conversion_guard::{format_bytes_human, get_path_disk_free};
 use crate::downloader::{DownloadManager, DownloadOptions};
 use crate::history::HistoryStore;
 use crate::parser::{parse_url, update_ytdlp_sidecar};
@@ -6,7 +7,7 @@ use crate::security::{
     is_blocked_executable_ext, is_blocked_system_dir, is_extension_origin, is_host_allowed,
     is_origin_allowed, is_path_within, is_unc_path, validate_external_url,
 };
-use crate::telemetry::{fetch_cloud_config, parse_version, sync_user_to_cloud};
+use crate::updater::{check_github_release, ExitAppFn, UpdateManager};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -38,8 +39,10 @@ pub struct AppState {
     pub config: ConfigStore,
     pub history: HistoryStore,
     pub downloader: DownloadManager,
+    pub updater: UpdateManager,
     pub frontend_dir: PathBuf,
     pub on_focus_window: Option<FocusWindowFn>,
+    pub on_exit_app: Option<ExitAppFn>,
 }
 
 #[derive(Deserialize)]
@@ -87,10 +90,9 @@ pub struct PathActionReq {
 }
 
 #[derive(Deserialize)]
-pub struct UserRegisterReq {
-    pub username: String,
-    pub role: Option<String>,
-    pub contact: Option<String>,
+pub struct InstallUpdateReq {
+    pub installer_url: String,
+    pub installer_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -194,10 +196,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/open-file", post(api_open_file))
         .route("/api/extension/info", get(api_extension_info))
         .route("/api/extension/open", post(api_extension_open))
-        .route("/api/user/current", get(api_get_current_user))
-        .route("/api/user/register", post(api_register_user))
-        .route("/api/admin/users", get(api_admin_users))
         .route("/api/app/check_update", get(api_check_update))
+        .route("/api/app/install_update", post(api_install_update))
+        .route("/api/app/update_status", get(api_update_status))
         .route("/api/engine/update_ytdlp", post(api_update_ytdlp))
         .layer(middleware::from_fn(security_origin_middleware))
         .with_state(state)
@@ -509,7 +510,17 @@ async fn api_clear_history(
 }
 
 async fn api_get_settings(State(state): State<AppState>) -> Json<Value> {
-    Json(json!(state.config.get_settings()))
+    let settings = state.config.get_settings();
+    let free_bytes = get_path_disk_free(Path::new(&settings.download_dir));
+    let mut val = json!(settings);
+    if let Value::Object(ref mut map) = val {
+        map.insert("download_dir_free_bytes".to_string(), json!(free_bytes));
+        map.insert(
+            "download_dir_free_formatted".to_string(),
+            json!(format_bytes_human(free_bytes)),
+        );
+    }
+    Json(val)
 }
 
 async fn api_update_settings(
@@ -763,100 +774,34 @@ async fn api_extension_open(State(state): State<AppState>) -> Response {
     Json(json!({ "status": "ok", "path": ext_dir.to_string_lossy() })).into_response()
 }
 
-async fn api_get_current_user(State(state): State<AppState>) -> Json<Value> {
-    let settings = state.config.get_settings();
-    let users = state.config.get_users_registry();
-    let registered = settings
-        .user_profile
-        .as_ref()
-        .map(|p| !p.username.is_empty() && !p.is_guest)
-        .unwrap_or(false);
-    Json(json!({
-        "registered": registered,
-        "profile": settings.user_profile,
-        "total_users_count": users.len()
-    }))
-}
-
-async fn api_register_user(
-    State(state): State<AppState>,
-    Json(req): Json<UserRegisterReq>,
-) -> Response {
-    if req.username.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "Username / nama wajib diisi.");
-    }
-    let profile = state
-        .config
-        .register_user(&req.username, req.role, req.contact);
-    let sync_prof = profile.clone();
-    tokio::spawn(async move {
-        sync_user_to_cloud(sync_prof).await;
-    });
-    let total = state.config.get_users_registry().len();
-    Json(json!({
-        "status": "ok",
-        "profile": profile,
-        "total_users": total
-    }))
-    .into_response()
-}
-
-async fn api_admin_users(State(state): State<AppState>) -> Json<Value> {
-    let users = state.config.get_users_registry();
-    let history = state.history.get_history();
-    let settings = state.config.get_settings();
-    Json(json!({
-        "total_users": users.len(),
-        "users": users,
-        "current_user": settings.user_profile,
-        "total_downloads": history.len(),
-        "app_version": "v2.0-rust"
-    }))
-}
-
 async fn api_check_update() -> Json<Value> {
-    let cfg = fetch_cloud_config().await;
-    let current_version = "2.0";
-    let latest_version = cfg
-        .get("latest_version")
-        .and_then(|e| e.value.clone())
-        .unwrap_or_else(|| current_version.to_string());
-    let min_version = cfg
-        .get("min_version")
-        .and_then(|e| e.value.clone())
-        .unwrap_or_else(|| "1.0".to_string());
-    let download_url = cfg
-        .get("download_url")
-        .and_then(|e| e.value.clone())
-        .unwrap_or_else(|| "https://github.com/EmFaisal-code/Studio-Download/releases".to_string());
-    let update_message = cfg
-        .get("update_message")
-        .and_then(|e| e.value.clone())
-        .unwrap_or_default();
-    let announcement = cfg
-        .get("announcement")
-        .filter(|e| e.enabled)
-        .and_then(|e| e.value.clone())
-        .unwrap_or_default();
-    let maintenance_mode = cfg
-        .get("maintenance_mode")
-        .map(|e| e.enabled)
-        .unwrap_or(false);
+    Json(check_github_release().await)
+}
 
-    let has_update = parse_version(&latest_version) > parse_version(current_version);
-    let force_update = parse_version(&min_version) > parse_version(current_version);
+async fn api_install_update(
+    State(state): State<AppState>,
+    Json(req): Json<InstallUpdateReq>,
+) -> Response {
+    match state.updater.start_install(
+        req.installer_url,
+        req.installer_name,
+        state.downloader.ws_tx.clone(),
+        state.on_exit_app.clone(),
+    ) {
+        Ok(status) => Json(status).into_response(),
+        Err(err) => {
+            let code = if err.contains("URL_BLOCKED") {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            api_error(code, err)
+        }
+    }
+}
 
-    Json(json!({
-        "current_version": current_version,
-        "latest_version": latest_version,
-        "min_version": min_version,
-        "has_update": has_update,
-        "force_update": force_update,
-        "update_message": update_message,
-        "download_url": download_url,
-        "announcement": announcement,
-        "maintenance_mode": maintenance_mode
-    }))
+async fn api_update_status(State(state): State<AppState>) -> Json<Value> {
+    Json(state.updater.get_status())
 }
 
 async fn api_update_ytdlp(State(state): State<AppState>) -> Response {
@@ -878,14 +823,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = ConfigStore::new(tmp.path().to_path_buf());
         let hist = HistoryStore::new(tmp.path().to_path_buf(), cfg.clone());
-        let guard = ConversionGuard::new(tmp.path().to_path_buf());
+        let guard = ConversionGuard::new(tmp.path().to_path_buf(), cfg.clone());
         let dl = DownloadManager::new(cfg.clone(), hist.clone(), guard);
         let state = AppState {
             config: cfg,
             history: hist,
             downloader: dl,
+            updater: UpdateManager::new(),
             frontend_dir: tmp.path().to_path_buf(),
             on_focus_window: None,
+            on_exit_app: None,
         };
         (build_router(state), tmp)
     }
@@ -998,6 +945,7 @@ mod tests {
 
         // Block SSRF via options.direct_url even when main url is public
         let r_direct_ssrf = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -1013,5 +961,33 @@ mod tests {
         assert_eq!(r_direct_ssrf.status(), StatusCode::BAD_REQUEST);
         let dbody = r_direct_ssrf.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&dbody).contains("URL_BLOCKED"));
+
+        // Block untrusted update installer URL
+        let r_upd = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/app/install_update")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"installer_url":"https://evil.example/malware.exe"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_upd.status(), StatusCode::FORBIDDEN);
+
+        // Removed login/registration endpoint returns 404
+        let r_login = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/user/current")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_login.status(), StatusCode::NOT_FOUND);
     }
 }

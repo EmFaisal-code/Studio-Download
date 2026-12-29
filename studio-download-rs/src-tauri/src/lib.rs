@@ -5,13 +5,14 @@ pub mod history;
 pub mod parser;
 pub mod security;
 pub mod server;
-pub mod telemetry;
+pub mod updater;
 
 use crate::config::{resolve_app_dir, resolve_frontend_dir, ConfigStore};
 use crate::conversion_guard::ConversionGuard;
 use crate::downloader::DownloadManager;
 use crate::history::HistoryStore;
 use crate::server::{build_router, AppState, FocusWindowFn};
+use crate::updater::{ExitAppFn, UpdateManager};
 use std::net::TcpListener;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
@@ -28,24 +29,30 @@ pub fn find_available_port(start_port: u16) -> u16 {
     start_port
 }
 
-pub fn create_backend_state(on_focus_window: Option<FocusWindowFn>) -> AppState {
+pub fn create_backend_state(
+    on_focus_window: Option<FocusWindowFn>,
+    on_exit_app: Option<ExitAppFn>,
+) -> AppState {
     let app_dir = resolve_app_dir();
     let frontend_dir = resolve_frontend_dir(&app_dir);
     let config = ConfigStore::new(app_dir.clone());
     let history = HistoryStore::new(app_dir.clone(), config.clone());
-    let guard = ConversionGuard::new(app_dir);
+    let guard = ConversionGuard::new(app_dir, config.clone());
     let downloader = DownloadManager::new(config.clone(), history.clone(), guard);
+    let updater = UpdateManager::new();
     AppState {
         config,
         history,
         downloader,
+        updater,
         frontend_dir,
         on_focus_window,
+        on_exit_app,
     }
 }
 
 pub async fn run_headless_server() {
-    let state = create_backend_state(None);
+    let state = create_backend_state(None, None);
     state.downloader.spawn_guard_watcher();
     let start_port = state.config.get_settings().port;
     let port = find_available_port(start_port);
@@ -72,7 +79,12 @@ pub fn run_tauri_app() {
                 }
             });
 
-            let state = create_backend_state(Some(focus_cb));
+            let exit_handle = app.handle().clone();
+            let exit_cb: ExitAppFn = Arc::new(move || {
+                exit_handle.exit(0);
+            });
+
+            let state = create_backend_state(Some(focus_cb), Some(exit_cb));
             let start_port = state.config.get_settings().port;
             let port = find_available_port(start_port);
             let server_url = format!("http://127.0.0.1:{port}");
@@ -81,11 +93,6 @@ pub fn run_tauri_app() {
             let server_state = state.clone();
             tauri::async_runtime::spawn(async move {
                 server_state.downloader.spawn_guard_watcher();
-                if let Some(profile) = server_state.config.get_settings().user_profile {
-                    tokio::spawn(async move {
-                        telemetry::sync_user_to_cloud(profile).await;
-                    });
-                }
                 let addr = format!("127.0.0.1:{port}");
                 if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {
                     let _ = axum::serve(listener, build_router(server_state)).await;

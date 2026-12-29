@@ -1,3 +1,4 @@
+use crate::config::ConfigStore;
 use chrono::Local;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -7,14 +8,15 @@ use std::sync::{Arc, Mutex};
 use sysinfo::Disks;
 use tokio::sync::Notify;
 
-pub const MIN_SYSTEM_HEADROOM_BYTES: u64 = 300 * 1024 * 1024; // 300 MB
+pub const DEFAULT_MIN_SYSTEM_HEADROOM_BYTES: u64 = 300 * 1024 * 1024; // 300 MB default
 
 #[derive(Clone)]
 pub struct LowDiskRecord {
     pub task_id: String,
     pub target_dir: PathBuf,
     pub drive: String,
-    pub required_bytes: u64,
+    /// Estimated additional bytes needed for the conversion output itself (excluding user headroom).
+    pub base_required_bytes: u64,
     pub pid: Option<u32>,
     pub resume_notify: Arc<Notify>,
 }
@@ -22,18 +24,23 @@ pub struct LowDiskRecord {
 #[derive(Clone)]
 pub struct ConversionGuard {
     audit_log_path: PathBuf,
+    config: ConfigStore,
     records: Arc<Mutex<HashMap<String, LowDiskRecord>>>,
     audit_lock: Arc<Mutex<()>>,
 }
 
 impl ConversionGuard {
-    pub fn new(app_dir: PathBuf) -> Self {
-        let guard = Self {
+    pub fn new(app_dir: PathBuf, config: ConfigStore) -> Self {
+        Self {
             audit_log_path: app_dir.join("conversion_audit.log"),
+            config,
             records: Arc::new(Mutex::new(HashMap::new())),
             audit_lock: Arc::new(Mutex::new(())),
-        };
-        guard
+        }
+    }
+
+    pub fn min_headroom_bytes(&self) -> u64 {
+        self.config.min_free_disk_bytes()
     }
 
     pub fn spawn_watcher(&self) {
@@ -91,7 +98,7 @@ impl ConversionGuard {
         &self,
         task_id: &str,
         target_dir: PathBuf,
-        required_bytes: u64,
+        base_required_bytes: u64,
         pid: Option<u32>,
     ) -> Arc<Notify> {
         let notify = Arc::new(Notify::new());
@@ -99,7 +106,7 @@ impl ConversionGuard {
             task_id: task_id.to_string(),
             drive: get_drive_name(&target_dir),
             target_dir,
-            required_bytes,
+            base_required_bytes,
             pid,
             resume_notify: notify.clone(),
         };
@@ -128,10 +135,11 @@ impl ConversionGuard {
         };
 
         let free_bytes = get_path_disk_free(&rec.target_dir);
-        // No double-headroom bug: callers pass needed_free including headroom; enforce floor.
-        let needed_threshold = rec.required_bytes.max(MIN_SYSTEM_HEADROOM_BYTES);
+        // Apply user-configured minimum disk headroom live (no double-headroom penalty).
+        let headroom = self.min_headroom_bytes();
+        let needed_threshold = rec.base_required_bytes.saturating_add(headroom);
 
-        if free_bytes >= needed_threshold {
+        if needed_threshold == 0 || free_bytes >= needed_threshold {
             let removed = {
                 let mut map = self.records.lock().unwrap_or_else(|e| e.into_inner());
                 map.remove(task_id)
@@ -383,17 +391,47 @@ pub fn resume_process_tree(_root_pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SettingsPatch;
 
     #[test]
     fn no_double_headroom_penalty() {
         let tmp = tempfile::tempdir().unwrap();
-        let guard = ConversionGuard::new(tmp.path().to_path_buf());
+        let cfg = ConfigStore::new(tmp.path().to_path_buf());
+        let guard = ConversionGuard::new(tmp.path().to_path_buf(), cfg.clone());
         let free = get_path_disk_free(tmp.path());
-        if free > MIN_SYSTEM_HEADROOM_BYTES + 10_000_000 {
-            let needed = free.saturating_sub(5_000_000);
-            let _ = guard.register_low_disk("t1", tmp.path().to_path_buf(), needed, None);
+        let headroom = cfg.min_free_disk_bytes();
+        if free > headroom + 10_000_000 {
+            let base_needed = free.saturating_sub(headroom).saturating_sub(5_000_000);
+            let _ = guard.register_low_disk("t1", tmp.path().to_path_buf(), base_needed, None);
             let (ok, _) = guard.trigger_resume_for_task("t1", true);
-            assert!(ok, "should resume when free >= needed without adding extra 300MB");
+            assert!(ok, "should resume when free >= base_needed + user headroom");
+        }
+    }
+
+    #[test]
+    fn respects_user_configurable_min_free_disk_mb() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = ConfigStore::new(tmp.path().to_path_buf());
+        let guard = ConversionGuard::new(tmp.path().to_path_buf(), cfg.clone());
+        let free = get_path_disk_free(tmp.path());
+        if free > 0 {
+            // Set minimum larger than available space -> must stay paused
+            let too_high_mb = (free / (1024 * 1024)) + 512;
+            cfg.update_settings(SettingsPatch {
+                min_free_disk_mb: Some(too_high_mb),
+                ..Default::default()
+            });
+            let _ = guard.register_low_disk("t2", tmp.path().to_path_buf(), 0, None);
+            let (ok_high, _) = guard.trigger_resume_for_task("t2", true);
+            assert!(!ok_high, "should remain paused when min_free_disk_mb > available space");
+
+            // User lowers minimum to 0 MB (disable floor) -> immediately resumes!
+            cfg.update_settings(SettingsPatch {
+                min_free_disk_mb: Some(0),
+                ..Default::default()
+            });
+            let (ok_zero, _) = guard.trigger_resume_for_task("t2", true);
+            assert!(ok_zero, "should resume once user lowers min_free_disk_mb");
         }
     }
 }

@@ -18,11 +18,11 @@ import uuid
 import platform
 from datetime import datetime
 
-from backend.config import get_settings, save_settings, get_app_dir, get_bundle_dir, get_users_registry, save_user_to_registry
+from backend.config import get_settings, save_settings, get_app_dir, get_bundle_dir
 from backend.parser import parse_url, validate_external_url
 from backend.history import get_history, delete_history_entry, clear_all_history
 from backend.downloader import download_manager, subscribe_progress, unsubscribe_progress, active_tasks
-from backend.telemetry import sync_user_to_cloud
+from backend.conversion_guard import get_path_disk_free, format_bytes_human
 
 app = FastAPI(title="Studio Download API")
 
@@ -147,11 +147,6 @@ async def startup_event():
 
     subscribe_progress(progress_listener)
 
-    # Sync current user to cloud database in background
-    profile = get_settings().get("user_profile")
-    if profile:
-        asyncio.create_task(asyncio.to_thread(sync_user_to_cloud, profile))
-
 class ParseRequest(BaseModel):
     url: str
     title: Optional[str] = None
@@ -193,6 +188,7 @@ class SettingsRequest(BaseModel):
     language: Optional[str] = None
     max_concurrent_downloads: Optional[int] = None
     download_speed_limit: Optional[int] = None
+    min_free_disk_mb: Optional[int] = None
 
 class CookiePasteRequest(BaseModel):
     content: str
@@ -200,11 +196,6 @@ class CookiePasteRequest(BaseModel):
 class PathActionRequest(BaseModel):
     filepath: Optional[str] = None
     directory: Optional[str] = None
-
-class UserRegisterRequest(BaseModel):
-    username: str
-    role: Optional[str] = "Editor / Creator"
-    contact: Optional[str] = ""
 
 class RemoteStreamRequest(BaseModel):
     url: str
@@ -382,11 +373,17 @@ async def api_clear_history(delete_files: bool = False):
 
 @app.get("/api/settings")
 async def api_get_settings():
-    return get_settings()
+    s = dict(get_settings())
+    free_bytes = get_path_disk_free(s.get("download_dir", ""))
+    s["download_dir_free_bytes"] = free_bytes
+    s["download_dir_free_formatted"] = format_bytes_human(free_bytes)
+    return s
 
 @app.post("/api/settings")
 async def api_update_settings(req: SettingsRequest):
     new_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "min_free_disk_mb" in new_data:
+        new_data["min_free_disk_mb"] = max(0, min(int(new_data["min_free_disk_mb"]), 1_048_576))
     if "download_dir" in new_data:
         dd = str(new_data["download_dir"]).strip()
         if _is_unc_path(dd) or _is_blocked_system_dir(Path(dd)):
@@ -582,82 +579,109 @@ async def api_extension_open():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/user/current")
-async def api_get_current_user():
-    settings = get_settings()
-    profile = settings.get("user_profile")
-    users = get_users_registry()
-    return {
-        "registered": bool(profile and profile.get("username")),
-        "profile": profile,
-        "total_users_count": len(users)
-    }
-
-@app.post("/api/user/register")
-async def api_register_user(req: UserRegisterRequest):
-    username = req.username.strip()
-    if not username:
-        raise HTTPException(status_code=400, detail="Username / nama wajib diisi.")
-    
-    settings = get_settings()
-    existing_profile = settings.get("user_profile") or {}
-    
-    user_id = existing_profile.get("user_id") or f"usr_{uuid.uuid4().hex[:8]}"
-    registered_at = existing_profile.get("registered_at") or datetime.now().isoformat()
-    
-    profile = {
-        "user_id": user_id,
-        "username": username,
-        "role": req.role or "Editor / Creator",
-        "contact": (req.contact or "").strip(),
-        "registered_at": registered_at,
-        "app_version": "v1.0",
-        "platform": f"{platform.system()} {platform.release()}",
-        "last_active": datetime.now().isoformat()
-    }
-    
-    # Save into settings.json
-    save_settings({"user_profile": profile})
-    # Save into users.json registry
-    save_user_to_registry(profile)
-    # Sync to cloud database
-    asyncio.create_task(asyncio.to_thread(sync_user_to_cloud, profile))
-    
-    return {
-        "status": "ok",
-        "profile": profile,
-        "total_users": len(get_users_registry())
-    }
-
-@app.get("/api/admin/users")
-async def api_admin_users():
-    users = get_users_registry()
-    history = get_history()
-    settings = get_settings()
-    return {
-        "total_users": len(users),
-        "users": users,
-        "current_user": settings.get("user_profile"),
-        "total_downloads": len(history),
-        "app_version": "v1.0"
-    }
-
 @app.get("/api/app/check_update")
 async def api_check_update():
-    from backend.telemetry import fetch_cloud_config
-    cfg = await asyncio.to_thread(fetch_cloud_config)
-    
-    current_version = "1.0"
-    latest_version = cfg.get("latest_version", {}).get("value") or "1.0"
-    min_version = cfg.get("min_version", {}).get("value") or "1.0"
-    download_url = cfg.get("download_url", {}).get("value") or "https://github.com/EmFaisal-code/Studio-Download/releases"
-    update_message = cfg.get("update_message", {}).get("value") or ""
-    announcement = cfg.get("announcement", {}).get("value") or ""
-    announcement_enabled = cfg.get("announcement", {}).get("enabled", True)
-    maintenance_mode = cfg.get("maintenance_mode", {}).get("enabled", False)
-    
+    import urllib.request
+    current_version = "2.1.0"
+    releases_page = "https://github.com/EmFaisal-code/Studio-Download/releases"
+
+    def _fetch_github():
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"Studio-Download/{current_version}",
+        }
+        for url in (
+            "https://api.github.com/repos/EmFaisal-code/Studio-Download/releases/latest",
+            "https://api.github.com/repos/EmFaisal-code/Studio-Download/releases?per_page=1",
+        ):
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(payload, list):
+                        return payload[0] if payload else None
+                    return payload
+            except Exception:
+                continue
+        # Web fallback (immune to unauthenticated GitHub API rate limits)
+        try:
+            req = urllib.request.Request(
+                "https://github.com/EmFaisal-code/Studio-Download/releases/latest",
+                headers={"User-Agent": f"Studio-Download/{current_version}"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                final_url = resp.geturl()
+                if "/releases/tag/" in final_url:
+                    tag = final_url.split("/releases/tag/", 1)[1].split("?")[0].split("#")[0].strip("/")
+                    assets = []
+                    try:
+                        ea_req = urllib.request.Request(
+                            f"https://github.com/EmFaisal-code/Studio-Download/releases/expanded_assets/{tag}",
+                            headers={"User-Agent": f"Studio-Download/{current_version}"},
+                        )
+                        with urllib.request.urlopen(ea_req, timeout=10) as ea_resp:
+                            html = ea_resp.read().decode("utf-8", errors="ignore")
+                            seen = set()
+                            for m in re.findall(r"/EmFaisal-code/Studio-Download/releases/download/[^\"'\s<>]+", html):
+                                if m not in seen:
+                                    seen.add(m)
+                                    assets.append({
+                                        "name": m.rsplit("/", 1)[-1].replace("%20", " "),
+                                        "browser_download_url": f"https://github.com{m}",
+                                        "size": 0,
+                                    })
+                    except Exception:
+                        pass
+                    return {
+                        "tag_name": tag,
+                        "name": f"Studio Download {tag}",
+                        "body": "",
+                        "html_url": final_url,
+                        "published_at": "",
+                        "assets": assets,
+                    }
+        except Exception:
+            pass
+        return None
+
+    release = await asyncio.to_thread(_fetch_github)
+    if not release:
+        return {
+            "current_version": current_version,
+            "latest_version": current_version,
+            "min_version": current_version,
+            "has_update": False,
+            "force_update": False,
+            "update_message": "Gagal menghubungi GitHub Releases.",
+            "release_url": releases_page,
+            "download_url": releases_page,
+            "installer_url": None,
+            "installer_name": None,
+            "installer_size": 0,
+            "source": "github",
+            "error": "GitHub API unreachable",
+        }
+
+    tag = str(release.get("tag_name") or current_version)
+    latest_version = tag.lstrip("vV").strip() or current_version
+    release_url = release.get("html_url") or releases_page
+    assets = release.get("assets") or []
+    installer = None
+    for pred in (
+        lambda n: n.endswith("-setup.exe"),
+        lambda n: n.endswith(".exe"),
+        lambda n: n.endswith(".msi"),
+    ):
+        for a in assets:
+            name_l = str(a.get("name") or "").lower()
+            if pred(name_l) and a.get("browser_download_url"):
+                installer = a
+                break
+        if installer:
+            break
+
     def parse_ver(v_str):
-        clean = str(v_str).lower().replace("v", "").strip()
+        clean = str(v_str).lower().lstrip("v").split("-", 1)[0].strip()
         parts = []
         for p in clean.split("."):
             try:
@@ -667,18 +691,21 @@ async def api_check_update():
         return parts or [0]
 
     has_update = parse_ver(latest_version) > parse_ver(current_version)
-    force_update = parse_ver(min_version) > parse_ver(current_version)
-    
     return {
         "current_version": current_version,
         "latest_version": latest_version,
-        "min_version": min_version,
+        "min_version": current_version,
         "has_update": has_update,
-        "force_update": force_update,
-        "update_message": update_message,
-        "download_url": download_url,
-        "announcement": announcement if announcement_enabled else "",
-        "maintenance_mode": maintenance_mode
+        "force_update": False,
+        "release_name": release.get("name") or f"v{latest_version}",
+        "update_message": (release.get("body") or "").strip(),
+        "release_url": release_url,
+        "download_url": release_url,
+        "installer_url": installer.get("browser_download_url") if installer else None,
+        "installer_name": installer.get("name") if installer else None,
+        "installer_size": installer.get("size", 0) if installer else 0,
+        "published_at": release.get("published_at") or "",
+        "source": "github",
     }
 
 @app.websocket("/ws/progress")

@@ -1,7 +1,7 @@
 use crate::config::{find_ffmpeg_bin, find_ytdlp_bin, ConfigStore};
 use crate::conversion_guard::{
     format_bytes_human, get_drive_name, get_path_disk_free, resume_process_tree,
-    suspend_process_tree, ConversionGuard, MIN_SYSTEM_HEADROOM_BYTES,
+    suspend_process_tree, ConversionGuard,
 };
 use crate::history::HistoryStore;
 use crate::parser::{
@@ -129,9 +129,15 @@ impl DownloadManager {
         let mgr = self.clone();
         self.guard.spawn_watcher_with_callback(move |task_id, msg| {
             mgr.patch_task(&task_id, |obj| {
+                let stage = obj.get("stage").and_then(|v| v.as_str()).unwrap_or("");
+                let next_status = if stage == "transcode_prores" {
+                    "muxing"
+                } else {
+                    "downloading"
+                };
                 obj.insert("disk_low".to_string(), json!(false));
                 obj.remove("pause_reason");
-                obj.insert("status".to_string(), json!("muxing"));
+                obj.insert("status".to_string(), json!(next_status));
                 obj.insert("eta".to_string(), json!(msg));
             });
         });
@@ -448,10 +454,16 @@ impl DownloadManager {
         let (ok, msg) = self.guard.trigger_resume_for_task(task_id, true);
         if ok {
             self.patch_task(task_id, |obj| {
+                let stage = obj.get("stage").and_then(|v| v.as_str()).unwrap_or("");
+                let next_status = if stage == "transcode_prores" {
+                    "muxing"
+                } else {
+                    "downloading"
+                };
                 obj.insert("disk_low".to_string(), json!(false));
                 obj.remove("pause_reason");
-                obj.insert("status".to_string(), json!("muxing"));
-                obj.insert("eta".to_string(), json!("Ruang disk mencukupi. Melanjutkan konversi..."));
+                obj.insert("status".to_string(), json!(next_status));
+                obj.insert("eta".to_string(), json!("Ruang disk mencukupi. Melanjutkan proses..."));
             });
         } else {
             self.patch_task(task_id, |obj| {
@@ -508,6 +520,44 @@ impl DownloadManager {
 
         let temp_dir = job.out_dir.join(format!(".studio_temp_{task_id}"));
         let _ = fs::create_dir_all(&temp_dir);
+
+        // Pre-download check against user-configurable minimum free disk capacity
+        let min_free = self.config.min_free_disk_bytes();
+        if min_free > 0 {
+            let free_space = get_path_disk_free(&job.out_dir);
+            if free_space > 0 && free_space < min_free {
+                let drive_name = get_drive_name(&job.out_dir);
+                let warn_msg = format!(
+                    "Ruang disk ({drive_name}) di bawah batas minimum. Tersisa {}, batas minimum {}. Kosongkan ruang atau ubah batas minimum di Pengaturan.",
+                    format_bytes_human(free_space),
+                    format_bytes_human(min_free)
+                );
+                self.guard
+                    .log_audit(task_id, "PRE_DOWNLOAD_LOW_DISK_PAUSED", &warn_msg, &[]);
+                self.patch_task(task_id, |obj| {
+                    obj.insert("status".to_string(), json!("paused"));
+                    obj.insert("stage".to_string(), json!("pre_download"));
+                    obj.insert("disk_low".to_string(), json!(true));
+                    obj.insert("pause_reason".to_string(), json!("low_disk"));
+                    obj.insert("eta".to_string(), json!(warn_msg));
+                });
+                let notify =
+                    self.guard
+                        .register_low_disk(task_id, job.out_dir.clone(), 0, None);
+                notify.notified().await;
+                if ctrl.cancelled.load(Ordering::Relaxed) {
+                    let _ = fs::remove_dir_all(&temp_dir);
+                    self.guard.unregister(task_id);
+                    return;
+                }
+                self.patch_task(task_id, |obj| {
+                    obj.insert("status".to_string(), json!("downloading"));
+                    obj.insert("disk_low".to_string(), json!(false));
+                    obj.remove("pause_reason");
+                    obj.insert("eta".to_string(), json!("Memulai unduhan..."));
+                });
+            }
+        }
 
         let is_photo = job.options.is_photo.unwrap_or(false)
             || matches!(
@@ -1139,27 +1189,30 @@ impl DownloadManager {
         let fps = job.options.fps.unwrap_or(30).max(1);
         let mbps = get_prores_bitrate_mbps(height, fps);
         let est_bytes = (dur_sec * (mbps as f64 * 125_000.0) * 1.1) as u64;
-        let needed_free = est_bytes.saturating_add(MIN_SYSTEM_HEADROOM_BYTES);
+        let headroom = self.config.min_free_disk_bytes();
+        let needed_free = est_bytes.saturating_add(headroom);
         let drive_name = get_drive_name(temp_dir);
 
         // Pre-conversion disk check
         let free_space = get_path_disk_free(temp_dir);
         if free_space > 0 && free_space < needed_free {
             let warn_msg = format!(
-                "Ruang disk ({drive_name}) tidak cukup untuk ProRes 422. Tersisa {}, dibutuhkan ~{}. Konversi dijeda otomatis hingga ruang dikosongkan.",
+                "Ruang disk ({drive_name}) tidak cukup untuk ProRes 422. Tersisa {}, dibutuhkan ~{} (termasuk batas minimum {}). Konversi dijeda otomatis.",
                 format_bytes_human(free_space),
-                format_bytes_human(needed_free)
+                format_bytes_human(needed_free),
+                format_bytes_human(headroom)
             );
             self.guard.log_audit(task_id, "PRE_CONVERSION_LOW_DISK_PAUSED", &warn_msg, &[]);
             self.patch_task(task_id, |obj| {
                 obj.insert("status".to_string(), json!("paused"));
+                obj.insert("stage".to_string(), json!("transcode_prores"));
                 obj.insert("disk_low".to_string(), json!(true));
                 obj.insert("pause_reason".to_string(), json!("low_disk"));
                 obj.insert("eta".to_string(), json!(warn_msg));
             });
             let notify = self
                 .guard
-                .register_low_disk(task_id, temp_dir.to_path_buf(), needed_free, None);
+                .register_low_disk(task_id, temp_dir.to_path_buf(), est_bytes, None);
             notify.notified().await;
             if ctrl.cancelled.load(Ordering::Relaxed) {
                 return Err("Dibatalkan saat menunggu ruang disk.".to_string());
@@ -1215,7 +1268,9 @@ impl DownloadManager {
                     last_disk_check = std::time::Instant::now();
                     let cur_free = get_path_disk_free(temp_dir);
                     let ratio = if dur_sec > 0.0 { (cur_sec / dur_sec).min(0.95) } else { 0.5 };
-                    let rem_needed = ((est_bytes as f64) * (1.0 - ratio).max(0.05)) as u64 + MIN_SYSTEM_HEADROOM_BYTES;
+                    let rem_est = ((est_bytes as f64) * (1.0 - ratio).max(0.05)) as u64;
+                    let cur_headroom = self.config.min_free_disk_bytes();
+                    let rem_needed = rem_est.saturating_add(cur_headroom);
                     if cur_free > 0 && cur_free < rem_needed {
                         if let Some(p) = pid {
                             let _ = suspend_process_tree(p);
@@ -1228,12 +1283,14 @@ impl DownloadManager {
                         self.guard.log_audit(task_id, "PROCESS_SUSPENDED_LOW_DISK", &msg, &[]);
                         self.patch_task(task_id, |obj| {
                             obj.insert("status".to_string(), json!("paused"));
+                            obj.insert("stage".to_string(), json!("transcode_prores"));
                             obj.insert("disk_low".to_string(), json!(true));
+                            obj.insert("pause_reason".to_string(), json!("low_disk"));
                             obj.insert("eta".to_string(), json!(msg));
                         });
                         let notify = self
                             .guard
-                            .register_low_disk(task_id, temp_dir.to_path_buf(), rem_needed, pid);
+                            .register_low_disk(task_id, temp_dir.to_path_buf(), rem_est, pid);
                         notify.notified().await;
                         if ctrl.cancelled.load(Ordering::Relaxed) {
                             let _ = child.kill().await;

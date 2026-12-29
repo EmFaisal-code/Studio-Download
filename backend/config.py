@@ -206,9 +206,24 @@ DEFAULT_SETTINGS = {
     "language": "en",               # "en" (English), "id" (Bahasa Indonesia)
     "max_concurrent_downloads": 2,  # 0 = unlimited, 1, 2, 3, 5
     "download_speed_limit": 0,      # 0 = unlimited, in KB/s (e.g. 1024, 2048, 5120)
-    "user_profile": None,           # None or dict: { user_id, username, role, contact, registered_at }
-    "onboarding_completed": False
+    "min_free_disk_mb": 300,        # 0 = disabled, default 300 MB user-configurable disk headroom
+    "user_profile": None,
+    "onboarding_completed": True
 }
+
+
+def get_min_free_disk_mb() -> int:
+    """Returns user-configured minimum free disk capacity in MB (0 = disabled, default 300)."""
+    try:
+        val = int(get_settings().get("min_free_disk_mb", 300))
+        return max(0, min(val, 1_048_576))
+    except Exception:
+        return 300
+
+
+def get_min_free_disk_bytes() -> int:
+    """Returns user-configured minimum free disk capacity in bytes."""
+    return get_min_free_disk_mb() * 1024 * 1024
 
 GUEST_PROFILE = {
     "user_id": "guest_session",

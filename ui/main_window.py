@@ -89,10 +89,19 @@ class UpdateCheckWorker(QRunnable):
 
     @Slot()
     def run(self):
+        import json as _json
         try:
-            from backend.telemetry import fetch_cloud_config
-            cfg = fetch_cloud_config() or {}
-            self.signals.finished.emit(cfg)
+            req = urllib.request.Request(
+                "https://api.github.com/repos/EmFaisal-code/Studio-Download/releases/latest",
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "Studio-Download/2.1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                rel = _json.loads(resp.read().decode("utf-8"))
+                self.signals.finished.emit({
+                    "latest_version": {"value": str(rel.get("tag_name") or "2.1.0").lstrip("vV")},
+                    "download_url": {"value": rel.get("html_url") or "https://github.com/EmFaisal-code/Studio-Download/releases"},
+                    "update_message": {"value": (rel.get("body") or "").strip()},
+                })
         except Exception:
             self.signals.finished.emit({})
 
@@ -211,10 +220,6 @@ class MainWindow(QMainWindow):
         self._init_tray_icon()
 
         self._init_ui()
-
-        # Check initial user identity / session (deferred so window renders first)
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(350, self._check_initial_user_profile)
 
     def _init_ui(self):
         central_widget = QWidget(self)
@@ -1815,7 +1820,7 @@ class MainWindow(QMainWindow):
         self.thread_pool.start(worker)
 
     def _on_update_check_result(self, cfg: dict):
-        current_version = "1.0"
+        current_version = "2.1.0"
         latest_version = (cfg.get("latest_version") or {}).get("value") or current_version
         download_url = (cfg.get("download_url") or {}).get("value") or "https://github.com/EmFaisal-code/Studio-Download/releases"
         update_message = (cfg.get("update_message") or {}).get("value") or ""

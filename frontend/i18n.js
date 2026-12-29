@@ -4,7 +4,7 @@ const i18nData = {
   id: {
     // Brand & Header
     brand_title: 'Studio Download',
-    brand_version: 'v2.0',
+    brand_version: 'v2.1',
     made_by: 'Dibuat oleh',
     support_creator: 'Dukung di Sociabuzz',
     check_updates: 'Cek Update',
@@ -95,6 +95,7 @@ const i18nData = {
     open_dir_btn: 'Pilih',
     max_concurrent_label: 'Maksimal Unduhan Bersamaan:',
     speed_limit_label: 'Batas Kecepatan Bandwidth:',
+    min_disk_label: 'Batas Minimum Kapasitas Kosong Disk (MB):',
     theme_label: 'Tema Tampilan Aplikasi:',
     language_label: 'Bahasa Antarmuka (Language):',
     save_settings_btn: 'Simpan Pengaturan',
@@ -157,9 +158,11 @@ const i18nData = {
     // Announcement & Updates
     close_announcement_title: 'Tutup Pengumuman',
     update_modal_title: 'Pembaruan Studio Download',
-    update_checking_text: 'Memeriksa status pembaruan ke server...',
+    update_checking_text: 'Memeriksa rilis terbaru di GitHub...',
     update_close_btn: 'Tutup',
     update_download_btn: 'Unduh Pembaruan →',
+    update_open_github_btn: 'Buka GitHub ↗',
+    update_install_btn: 'Unduh & Install',
     update_available_title: 'Pembaruan Tersedia!',
     update_mandatory_title: 'Pembaruan Wajib Tersedia',
     update_latest_title: 'Aplikasi Sudah Versi Terbaru',
@@ -170,7 +173,7 @@ const i18nData = {
   en: {
     // Brand & Header
     brand_title: 'Studio Download',
-    brand_version: 'v2.0',
+    brand_version: 'v2.1',
     made_by: 'Made by',
     support_creator: 'Support on Sociabuzz',
     check_updates: 'Check Updates',
@@ -261,6 +264,7 @@ const i18nData = {
     open_dir_btn: 'Browse',
     max_concurrent_label: 'Max Concurrent Downloads:',
     speed_limit_label: 'Bandwidth Speed Limit:',
+    min_disk_label: 'Minimum Free Disk Space (MB):',
     theme_label: 'Application Theme:',
     language_label: 'Interface Language (Bahasa):',
     save_settings_btn: 'Save Settings',
@@ -323,9 +327,11 @@ const i18nData = {
     // Announcement & Updates
     close_announcement_title: 'Close Announcement',
     update_modal_title: 'Studio Download Updates',
-    update_checking_text: 'Checking for updates on server...',
+    update_checking_text: 'Checking latest release on GitHub...',
     update_close_btn: 'Close',
     update_download_btn: 'Download Update →',
+    update_open_github_btn: 'Open GitHub ↗',
+    update_install_btn: 'Download & Install',
     update_available_title: 'Update Available!',
     update_mandatory_title: 'Mandatory Update Available',
     update_latest_title: 'Software is Up to Date',

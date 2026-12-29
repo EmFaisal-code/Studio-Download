@@ -166,7 +166,7 @@ class CustomTitleBar(QWidget):
         layout.addWidget(title_lbl)
 
         # Version text (Clean plain text, no box)
-        ver_lbl = QLabel("v1.0", self)
+        ver_lbl = QLabel("v2.1", self)
         ver_lbl.setObjectName("badgeVer")
         layout.addWidget(ver_lbl)
 
@@ -183,13 +183,10 @@ class CustomTitleBar(QWidget):
 
         layout.addStretch()
 
-        # Action Buttons on Right: [USR: @user] User Badge, [LOG] History & [CONFIG] Settings
+        # User login badge removed (no login required)
         self.btn_user = QPushButton(self)
         self.btn_user.setObjectName("btnUserBadge")
-        self.btn_user.setFixedHeight(28)
-        self.btn_user.setToolTip(t("title_user_badge_tooltip"))
-        self.btn_user.clicked.connect(self.open_user_profile_requested.emit)
-        layout.addWidget(self.btn_user)
+        self.btn_user.setVisible(False)
 
         self.btn_donate = QPushButton(f"[{t('btn_donate')}]", self)
         self.btn_donate.setObjectName("btnDonate")

@@ -1,7 +1,8 @@
 {
   "name": "studio-download-rs",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "description": "Studio Download — Tauri v2 + Axum Rust Desktop Media Engine",
   "scripts": {
     "tauri": "tauri",

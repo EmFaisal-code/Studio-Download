@@ -29,7 +29,7 @@
         </div>
         <div class="brand-text">
           <span class="brand-title">Studio Download</span>
-          <span class="brand-version mono" data-i18n="brand_version">v2.0</span>
+          <span class="brand-version mono" data-i18n="brand_version">v2.1</span>
         </div>
       </div>
 
@@ -58,15 +58,6 @@
           <span class="lbl-dev mono">RELEASES</span>
           <span class="lbl-normal">GitHub</span>
         </a>
-
-        <button class="nav-btn" id="userProfileBtn" data-i18n-title="user_badge_title" title="Profil Pengguna & Admin">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
-          </svg>
-          <span class="lbl-dev mono" id="userBadgeDev">USER</span>
-          <span class="lbl-normal" id="userBadgeNormal">Pengguna</span>
-        </button>
 
         <a class="nav-btn btn-donate" id="donateNavBtn" href="https://sociabuzz.com/emef/tribe" target="_blank" rel="noopener noreferrer" title="Dukung pengembang Studio Download via Sociabuzz" style="text-decoration: none; color: #f472b6; border-color: #831843; background: #1c1318; display: inline-flex; align-items: center; gap: 5px;">
           <span class="lbl-dev mono">DONATE</span>
@@ -99,17 +90,21 @@
     </div>
   </header>
 
-  <!-- Broadcast Announcement Banner (Synchronized with Admin Dashboard) -->
+  <!-- GitHub Update Notification Banner -->
   <div id="announcementBanner" class="announcement-banner" style="display: none;">
     <div class="announcement-container">
       <div class="announcement-icon">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
         </svg>
       </div>
       <span class="announcement-text mono" id="announcementText"></span>
-      <button class="announcement-close" id="closeAnnouncementBtn" title="Tutup Pengumuman" data-i18n-title="close_announcement_title">
+      <button type="button" class="update-banner-action mono" id="bannerInstallUpdateBtn" style="display: none;">
+        Lihat &amp; Install
+      </button>
+      <button class="announcement-close" id="closeAnnouncementBtn" title="Tutup Notifikasi" data-i18n-title="close_announcement_title">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -527,7 +522,8 @@
       <div class="footer-left">
         <div class="footer-brand">
           <span class="footer-title">Studio Download</span>
-          <span class="mono footer-version" data-i18n="brand_version">v2.0</span>
+          <span class="mono footer-version" data-i18n="brand_version">v2.1</span>
+          <a href="https://github.com/EmFaisal-code/Studio-Download/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="mono footer-license-tag" title="Licensed under GNU GPL-3.0">GPL-3.0</a>
         </div>
         <div class="footer-credit">
           <span data-i18n="made_by">Dibuat oleh</span>
@@ -546,11 +542,12 @@
           </svg>
           <span data-i18n="support_creator">Dukung di Sociabuzz</span>
         </a>
-        <button type="button" class="footer-action-btn update-action-btn" id="checkUpdateBtn" title="Cek Pembaruan Software">
+        <button type="button" class="footer-action-btn update-action-btn" id="checkUpdateBtn" title="Cek Pembaruan dari GitHub">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
           </svg>
-          <span data-i18n="check_updates">Cek Update</span>
+          <span id="checkUpdateBtnLabel" data-i18n="check_updates">Cek Update</span>
+          <span id="updateAvailableDot" class="update-available-dot" style="display: none;"></span>
         </button>
       </div>
     </div>
@@ -723,6 +720,33 @@
                 <p class="setting-hint mono">
                   <span class="lbl-dev">// Batasi kecepatan unduh yt-dlp agar koneksi internet tetap lancar.</span>
                   <span class="lbl-normal">Membatasi konsumsi bandwidth agar koneksi internet tetap lancar untuk aktivitas lain.</span>
+                </p>
+              </div>
+
+              <!-- User-Configurable Minimum Free Disk Capacity -->
+              <div class="setting-group">
+                <div class="setting-header-row">
+                  <label class="mono" for="minFreeDiskInput">
+                    <span class="lbl-dev">MIN_FREE_DISK_CAPACITY (MB):</span>
+                    <span class="lbl-normal" data-i18n="min_disk_label">Batas Minimum Kapasitas Kosong Disk (MB):</span>
+                  </label>
+                  <span class="disk-free-badge mono" id="currentDiskFreeBadge">Tersedia: --</span>
+                </div>
+                <div class="disk-capacity-row">
+                  <input type="number" id="minFreeDiskInput" class="input-field mono" min="0" max="1048576" step="50" value="300" placeholder="300">
+                  <span class="disk-unit-pill mono">MB</span>
+                </div>
+                <div class="disk-preset-row mono">
+                  <button type="button" class="disk-preset-btn" data-mb="0">0 MB (Nonaktif)</button>
+                  <button type="button" class="disk-preset-btn" data-mb="300">300 MB</button>
+                  <button type="button" class="disk-preset-btn" data-mb="1024">1 GB</button>
+                  <button type="button" class="disk-preset-btn" data-mb="2048">2 GB</button>
+                  <button type="button" class="disk-preset-btn" data-mb="5120">5 GB</button>
+                  <button type="button" class="disk-preset-btn" data-mb="10240">10 GB</button>
+                </div>
+                <p class="setting-hint mono">
+                  <span class="lbl-dev">// Unduhan &amp; konversi otomatis dijeda jika ruang kosong drive di bawah batas ini (0 = tanpa batas).</span>
+                  <span class="lbl-normal">Unduhan &amp; konversi dijeda otomatis jika ruang penyimpanan kosong kurang dari batas yang Anda atur (isi 0 untuk menonaktifkan).</span>
                 </p>
               </div>
             </div>
@@ -1055,152 +1079,9 @@
     </div>
   </div>
 
-  <!-- Who Are You (User Onboarding & Identity) Modal -->
-  <div class="modal-backdrop" id="whoAreYouModal" style="display: none;" data-mandatory="true">
-    <div class="modal-dialog who-are-you-dialog" style="max-width: 480px;">
-      <div class="terminal-bar">
-        <div class="terminal-dots">
-          <span class="t-dot t-dot-red"></span>
-          <span class="t-dot t-dot-yellow"></span>
-          <span class="t-dot t-dot-green"></span>
-        </div>
-        <div class="terminal-tab mono">
-          <span class="lbl-dev">identity_handshake.sh</span>
-          <span class="lbl-normal">Selamat Datang</span>
-        </div>
-      </div>
-
-      <div class="modal-body" style="padding: 1.75rem 1.5rem 1.25rem;">
-        <div style="text-align: center; margin-bottom: 1.25rem;">
-          <div style="display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 12px; background: rgba(250, 204, 21, 0.1); border: 1px solid rgba(250, 204, 21, 0.3); margin-bottom: 0.75rem; box-shadow: 0 0 20px rgba(250,204,21,0.2);">
-            <img src="/static/icon.png" alt="Studio Download" width="32" height="32" style="border-radius: 6px;">
-          </div>
-          <h2 style="font-size: 1.35rem; font-weight: 800; margin: 0 0 0.4rem 0; color: var(--text-primary);" data-i18n="who_are_you_title">Who are you?</h2>
-          <p style="font-size: 0.8rem; color: var(--text-muted); margin: 0; line-height: 1.45;" data-i18n="who_are_you_subtitle">
-            Selamat datang di Studio Download! Silakan masukkan nama Anda untuk memulai sesi.
-          </p>
-        </div>
-
-        <form id="whoAreYouForm" onsubmit="return false;">
-          <div class="setting-group" style="margin-bottom: 1rem;">
-            <label class="mono" for="onboardingUsername" style="font-size: 0.75rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.35rem; display: flex; justify-content: space-between;">
-              <span data-i18n="username_label">Nama / Username:</span>
-              <span style="color: var(--accent-danger); font-size: 0.7rem;">*Wajib</span>
-            </label>
-            <input type="text" id="onboardingUsername" class="input-field mono" placeholder="Contoh: Alex, @editor_pro, @em.n.ef..." required autofocus style="font-size: 0.9rem; padding: 0.65rem 0.85rem;">
-          </div>
-
-          <div class="setting-group" style="margin-bottom: 1rem;">
-            <label class="mono" for="onboardingRole" style="font-size: 0.75rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.35rem; display: block;" data-i18n="role_label">
-              Profesi / Kategori:
-            </label>
-            <div class="select-wrapper">
-              <select id="onboardingRole" class="studio-select mono">
-                <option value="Video Editor (Universal)">[EDITOR] Video Editor (Universal / NLE)</option>
-                <option value="Content Creator (YouTube / TikTok / dll)">[CREATOR] Content Creator (YouTube / TikTok / dll)</option>
-                <option value="Student / Pelajar / Mahasiswa (dsb)">[STUDENT] Student / Pelajar / Mahasiswa (dsb)</option>
-                <option value="Software Developer / Engineer / dll">[DEV] Software Developer / Engineer / dll</option>
-                <option value="Casual Media Enthusiast">[MEDIA] Penikmat Musik &amp; Video / Audiophile (dsb)</option>
-                <option value="Lainnya">[GENERAL] Pengguna Umum / Lainnya</option>
-              </select>
-              <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </div>
-          </div>
-
-          <div class="setting-group" style="margin-bottom: 1.25rem;">
-            <label class="mono" for="onboardingContact" style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 0.35rem; display: block;" data-i18n="contact_label">
-              Kontak / Sosial Media (Opsional):
-            </label>
-            <input type="text" id="onboardingContact" class="input-field mono" placeholder="TikTok / Instagram / Email (Opsional)..." style="font-size: 0.825rem; padding: 0.55rem 0.85rem;">
-          </div>
-
-          <button type="submit" class="btn btn-primary mono" id="submitWhoAreYouBtn" style="width: 100%; justify-content: center; padding: 0.75rem; font-size: 0.85rem; font-weight: 700;">
-            <span class="lbl-dev">INIT_IDENTITY() &rarr;</span>
-            <span class="lbl-normal" data-i18n="start_app_btn">Mulai Menggunakan Studio Download</span>
-          </button>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <!-- User Profile & Admin Dashboard Modal -->
-  <div class="modal-backdrop" id="adminDashboardModal" style="display: none;">
-    <div class="modal-dialog" style="max-width: 600px;">
-      <div class="terminal-bar">
-        <div class="terminal-dots">
-          <span class="t-dot t-dot-red"></span>
-          <span class="t-dot t-dot-yellow"></span>
-          <span class="t-dot t-dot-green"></span>
-        </div>
-        <div class="terminal-tab mono">
-          <span class="lbl-dev">admin_dashboard.sys</span>
-          <span class="lbl-normal" data-i18n="admin_title">Admin Dashboard Pengguna</span>
-        </div>
-        <button class="modal-close-btn" id="closeAdminDashboardBtn" title="Tutup" aria-label="Tutup">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
-      </div>
-
-      <div class="modal-body" style="padding: 1.25rem 1.5rem;">
-        <!-- Current Profile Card -->
-        <div class="admin-profile-card">
-          <div class="admin-profile-avatar">
-            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-          </div>
-          <div class="admin-profile-info">
-            <div class="admin-profile-name" id="adminCurrentUsername">Loading...</div>
-            <div class="admin-profile-meta mono">
-              <span id="adminCurrentRole">Editor</span> • <span id="adminCurrentUserId">usr_...</span>
-            </div>
-            <div class="admin-profile-contact mono" id="adminCurrentContact" style="display: none; font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;"></div>
-          </div>
-          <button class="btn btn-secondary btn-small mono" id="editProfileBtn" style="margin-left: auto;">
-            <span>Ganti Nama</span>
-          </button>
-        </div>
-
-        <!-- Quick Stats Grid -->
-        <div class="admin-stats-grid mono">
-          <div class="admin-stat-box">
-            <div class="stat-num" id="adminStatTotalUsers">1</div>
-            <div class="stat-lbl" data-i18n="total_users_lbl">Total Pengguna</div>
-          </div>
-          <div class="admin-stat-box">
-            <div class="stat-num" id="adminStatTotalDownloads">0</div>
-            <div class="stat-lbl">Total Riwayat</div>
-          </div>
-          <div class="admin-stat-box">
-            <div class="stat-num" style="color: var(--syntax-string);">v2.0</div>
-            <div class="stat-lbl">Versi Engine</div>
-          </div>
-        </div>
-
-        <!-- Registered Users Ledger -->
-        <div style="margin-top: 1.25rem;">
-          <div style="font-size: 0.775rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between;">
-            <span class="mono lbl-dev">// REGISTERED_USERS_LEDGER</span>
-            <span class="lbl-normal">Daftar Pengguna Terdaftar</span>
-            <span class="mono" id="adminUserCountBadge" style="font-size: 0.7rem; color: var(--syntax-num); background: var(--bg-surface-elevated); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-subtle);">1 USER</span>
-          </div>
-          <div class="admin-user-list mono" id="adminUserListContainer">
-            <!-- Dynamically populated user list -->
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Check Update Modal (Synchronized with Admin Dashboard Version Manager) -->
+  <!-- Check & Install Update Modal (GitHub Releases) -->
   <div class="modal-backdrop" id="updateModal" style="display: none;">
-    <div class="modal-dialog" style="max-width: 520px;">
+    <div class="modal-dialog" style="max-width: 560px;">
       <div class="terminal-bar">
         <div class="terminal-dots">
           <span class="t-dot t-dot-red"></span>
@@ -1208,7 +1089,7 @@
           <span class="t-dot t-dot-green"></span>
         </div>
         <div class="terminal-tab mono">
-          <span class="lbl-dev">version_sync.sys</span>
+          <span class="lbl-dev">github_updater.rs</span>
           <span class="lbl-normal" data-i18n="update_modal_title">Pembaruan Studio Download</span>
         </div>
         <button class="modal-close-btn" id="closeUpdateModalBtn" title="Tutup" aria-label="Tutup">
@@ -1223,39 +1104,58 @@
         <!-- Loading State -->
         <div id="updateLoadingState" style="text-align: center; padding: 2rem 1rem;">
           <div class="spinner" style="margin: 0 auto 1rem; width: 32px; height: 32px; border: 3px solid var(--border-medium); border-top-color: var(--syntax-num); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
-          <p class="mono" id="updateCheckingText" style="font-size: 0.85rem; color: var(--text-secondary);" data-i18n="update_checking_text">Memeriksa status pembaruan ke server...</p>
+          <p class="mono" id="updateCheckingText" style="font-size: 0.85rem; color: var(--text-secondary);" data-i18n="update_checking_text">Memeriksa rilis terbaru di GitHub...</p>
         </div>
 
         <!-- Result State -->
         <div id="updateResultState" style="display: none;">
-          <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1.25rem;">
+          <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1.15rem;">
             <div id="updateStatusIcon" style="width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; flex-shrink: 0; background: rgba(52, 211, 153, 0.15); border: 1px solid rgba(52, 211, 153, 0.3);">
               ✨
             </div>
-            <div>
+            <div style="min-width: 0; flex: 1;">
               <h3 id="updateStatusTitle" style="font-size: 1.05rem; font-weight: 700; color: var(--text-primary); margin: 0 0 0.25rem;">Pembaruan Tersedia</h3>
-              <p class="mono" id="updateVersionCompare" style="font-size: 0.8rem; color: var(--text-muted); margin: 0;">v2.0 &rarr; v2.1</p>
+              <p class="mono" id="updateVersionCompare" style="font-size: 0.8rem; color: var(--text-muted); margin: 0;">v2.1.0</p>
+              <p class="mono" id="updateAssetMeta" style="font-size: 0.72rem; color: var(--text-faint); margin: 0.2rem 0 0; display: none;"></p>
             </div>
           </div>
 
           <!-- Changelog box -->
-          <div id="updateNotesContainer" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 1rem; margin-bottom: 1.25rem;">
-            <div class="mono" style="font-size: 0.725rem; font-weight: 700; color: var(--syntax-num); margin-bottom: 0.5rem; text-transform: uppercase;">// WHAT'S_NEW_CHANGELOG</div>
-            <div id="updateNotesContent" class="mono" style="font-size: 0.825rem; color: var(--text-secondary); white-space: pre-line; line-height: 1.5;"></div>
+          <div id="updateNotesContainer" style="background: var(--bg-surface-elevated); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 1rem; margin-bottom: 1.15rem; max-height: 200px; overflow-y: auto;">
+            <div class="mono" style="font-size: 0.725rem; font-weight: 700; color: var(--syntax-num); margin-bottom: 0.5rem; text-transform: uppercase;">// GITHUB_RELEASE_NOTES</div>
+            <div id="updateNotesContent" class="mono" style="font-size: 0.8rem; color: var(--text-secondary); white-space: pre-line; line-height: 1.55;"></div>
           </div>
 
-          <div style="display: flex; gap: 0.75rem; justify-content: flex-end;">
-            <button type="button" class="btn btn-secondary mono" id="dismissUpdateBtn" style="padding: 0.6rem 1.2rem; font-size: 0.825rem;" data-i18n="update_close_btn">
+          <!-- Live Installer Download Progress -->
+          <div id="updateInstallProgressBox" class="update-install-progress-box mono" style="display: none;">
+            <div class="update-progress-header">
+              <span id="updateProgressMsg">Mengunduh installer...</span>
+              <span id="updateProgressPct">0%</span>
+            </div>
+            <div class="progress-bar-container" style="margin: 6px 0;">
+              <div class="progress-bar-fill" id="updateProgressFill" style="width: 0%; background: var(--accent-contrast);"></div>
+            </div>
+            <div class="update-progress-meta">
+              <span id="updateProgressSize">0 MB / --</span>
+              <span id="updateProgressSpeed">0 KB/s</span>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 0.65rem; justify-content: flex-end; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary mono" id="dismissUpdateBtn" style="padding: 0.6rem 1.1rem; font-size: 0.8rem;" data-i18n="update_close_btn">
               Tutup
             </button>
-            <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary mono" id="downloadUpdateBtn" style="padding: 0.6rem 1.25rem; font-size: 0.825rem; text-decoration: none; display: inline-flex; align-items: center; gap: 0.5rem;">
+            <a href="https://github.com/EmFaisal-code/Studio-Download/releases" target="_blank" rel="noopener noreferrer" class="btn btn-secondary mono" id="downloadUpdateBtn" style="padding: 0.6rem 1.1rem; font-size: 0.8rem; text-decoration: none; display: inline-flex; align-items: center; gap: 0.45rem;">
+              <span data-i18n="update_open_github_btn">Buka GitHub ↗</span>
+            </a>
+            <button type="button" class="btn btn-primary mono" id="installUpdateBtn" style="padding: 0.6rem 1.2rem; font-size: 0.8rem; display: none; align-items: center; gap: 0.45rem;">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span data-i18n="update_download_btn">Unduh Pembaruan &rarr;</span>
-            </a>
+              <span id="installUpdateBtnLabel" data-i18n="update_install_btn">Unduh &amp; Install</span>
+            </button>
           </div>
         </div>
       </div>
